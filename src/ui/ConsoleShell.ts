@@ -1,4 +1,5 @@
 import './console.css';
+import { onLangChange, t, toggleLang } from '../engine/i18n';
 import type {
   ActHudInfo,
   ActId,
@@ -22,32 +23,34 @@ const MAIN_PIXEL_LIMIT = 1_350_000;
 const MINI_INTERVAL_MS = 110;
 
 const DIRECTIVES: Record<ActId, string> = {
-  1: '变大，别挤爆！',
-  2: '灭蜡烛，保假发！',
-  3: '稳住皇上 ×2',
+  get 1() { return t('变大，别挤爆!', "Puff Big, Don't Pop!"); },
+  get 2() { return t('灭蜡烛，保假发!', 'Blow Candles, Save Wig!'); },
+  get 3() { return t('稳住皇上×2!', 'Save The Emperor ×2!'); },
 };
 
 function plusBadge(verb: string): string {
   return verb.includes('+') ? verb : `+ ${verb}`;
 }
 
-const GUIDE_ACTS = [
-  {
-    id: 1, number: '①', icon: '🐡', step: '变大抢镜', title: '河豚毕业照',
-    rule: '快门响时，河豚越大得分越高。相框快挤爆就缩小，爆框时最胖的得 0 分。',
-    art: ['act1_bg', 'puffer_body', 'puffer_face_normal', 'grad_hat'],
-  },
-  {
-    id: 2, number: '②', icon: '🎂', step: '合力灭烛', title: '爷爷吹蜡烛',
-    rule: '合力吹灭 5 根蜡烛。假发翘起就收气，假发飞走时吹得最猛的人得 0 分。',
-    art: ['act2_bg', 'grandpa_shock', 'grandpa_wig', 'birthday_cake'],
-  },
-  {
-    id: 3, number: '③', icon: '👑', step: '稳住皇上', title: '抬皇上龙轿 · ×2 终局',
-    rule: '长按或连点左右键，把龙轿扶回绿区。抢金元宝加 60 分，别把皇上甩飞！',
-    art: ['act3_bg', 'sedan_chair', 'emperor', 'emperor_crown'],
-  },
-] as const;
+function guideActs() {
+  return [
+    {
+      id: 1, number: '①', icon: '🐡', step: t('变大抢镜', 'Puff Up'), title: t('河豚毕业照', 'Puffer Class Photo'),
+      rule: t('按 + 鼓大脸抢高分，按 − 缩回救场；快门时相框挤爆，最胖的人 0 分糊玻璃！', 'Tap + to puff big for points, − to shrink! Overfill the frame and the biggest fish gets 0 pts!'),
+      art: ['act1_bg', 'puffer_body', 'puffer_face_normal', 'grad_hat'],
+    },
+    {
+      id: 2, number: '②', icon: '🎂', step: t('合力灭烛', 'Blow Out'), title: t('爷爷吹蜡烛 (3D)', "Grandpa's 3D Candles"),
+      rule: t('长按 + 合力吹灭 5 根蜡烛，盯紧 3D 假发！吹飞假发时最猛者 0 分，收气者拿保底分！', 'Hold + to blow out 5 candles — watch his 3D wig! Blow it off and the hardest blower scores 0!'),
+      art: ['act2_bg', 'grandpa_shock', 'grandpa_wig', 'birthday_cake'],
+    },
+    {
+      id: 3, number: '③', icon: '👑', step: t('稳住皇上', 'Balance!'), title: t('抬皇上龙轿 (×2 终局)', 'Royal Palanquin (×2)'),
+      rule: t('全员长按或连点 − 左扶 / + 右扶稳住轿身！稳在绿区拿 ×2 高分，抢路边金元宝 +60，别甩飞皇上！', 'Hold or tap − Left / + Right to balance the sedan! Stay green for ×2 pts & grab +60 Gold!'),
+      art: ['act3_bg', 'sedan_chair', 'emperor', 'emperor_crown'],
+    },
+  ] as const;
+}
 
 function vuMeter(channel: 'L' | 'R'): string {
   // Dial and pointer share a pivot in SVG coordinates.
@@ -73,36 +76,6 @@ function vuMeter(channel: 'L' | 'R'): string {
   </div>`;
 }
 
-const AVATAR_SWATCHES = [
-  { idx: 0, hex: '#FFD84D', name: '柠檬黄' },
-  { idx: 1, hex: '#FF5E8A', name: '桃红粉' },
-  { idx: 2, hex: '#35D4FF', name: '青天蓝' },
-  { idx: 3, hex: '#4BE38A', name: '薄荷绿' },
-  { idx: 4, hex: '#FF8A3D', name: '橘子橙' },
-  { idx: 5, hex: '#C084FC', name: '葡萄紫' },
-];
-
-const HAT_OPTIONS: Array<{ id: AvatarStyle['hatId']; icon: string; label: string }> = [
-  { id: 'grad', icon: '🎓', label: '学士帽' },
-  { id: 'crown', icon: '👑', label: '小皇冠' },
-  { id: 'party', icon: '🎉', label: '派对帽' },
-  { id: 'headband', icon: '🔥', label: '热血带' },
-];
-
-const GLASSES_OPTIONS: Array<{ id: AvatarStyle['glassesId']; icon: string; label: string }> = [
-  { id: 'none', icon: '—', label: '无' },
-  { id: 'round', icon: '👓', label: '圆镜' },
-  { id: 'shades', icon: '🕶', label: '墨镜' },
-  { id: 'spiral', icon: '🌀', label: '晕眩' },
-];
-
-const BADGE_OPTIONS: Array<{ id: AvatarStyle['badgeId']; icon: string; label: string }> = [
-  { id: 'star', icon: '★', label: '星' },
-  { id: 'heart', icon: '♥', label: '心' },
-  { id: 'diamond', icon: '◆', label: '钻' },
-  { id: 'club', icon: '♣', label: '花' },
-];
-
 const HAT_EMOJI_MAP: Record<AvatarStyle['hatId'], string> = {
   grad: '🎓',
   crown: '👑',
@@ -116,13 +89,6 @@ const GLASSES_EMOJI_MAP: Record<AvatarStyle['glassesId'], string> = {
   shades: '🕶',
   spiral: '🌀',
 };
-
-const MODE_OPTIONS: Array<{ id: GameMode; title: string; desc: string }> = [
-  { id: 'medley', title: '📺 60秒三连直播', desc: 'CAM 1 → CAM 2 → CAM 3 ×2 终极决战' },
-  { id: 'act1', title: '🐡 单玩 CAM 1', desc: '河豚毕业照 · 60秒膨胀互坑特辑' },
-  { id: 'act2', title: '🎂 单玩 CAM 2', desc: '吹蜡烛别吹爷爷 · 假发保卫战' },
-  { id: 'act3', title: '👑 单玩 CAM 3', desc: '朕要滑下去了 · 龙轿狂飙护驾' },
-];
 
 type PopoverTab = 'studio' | 'room' | 'avatar' | 'mode';
 
@@ -242,6 +208,9 @@ export class ConsoleShell {
   private focused = false;
   private sizeDirty = true;
   private copyTimer: number | undefined;
+  private readonly unsubscribeLang: () => void;
+  private joinMessage = () => '';
+  private toastMessage = () => '';
 
   constructor(root: HTMLElement, acts: Record<ActId, ActModule>, callbacks: ShellCallbacks) {
     this.root = root;
@@ -341,7 +310,8 @@ export class ConsoleShell {
     // Mount ResultModal inside console shell
     this.resultModal = new ResultModal(this.shellEl, this.acts, this.callbacks, this.crt);
 
-    this.populateStaticPopoverControls();
+    this.syncLanguage();
+    this.unsubscribeLang = onLangChange(() => this.syncLanguage());
     this.bindEvents();
     this.setupResizeObserver();
   }
@@ -358,12 +328,15 @@ export class ConsoleShell {
         <div class="hud-left-cluster">
           <span class="hud-live-tag">● LIVE</span>
           <span class="hud-cam-badge">CAM 1</span>
-          <span class="show-dots" aria-label="节目进度"><i></i><i></i><i></i></span>
+          <span class="show-dots"><i></i><i></i><i></i></span>
           <span class="hud-act-title"></span>
         </div>
-        <time class="show-clock" aria-label="剩余直播时间">60s</time>
-        <button type="button" class="room-btn" title="复制邀请链接" aria-live="polite">ROOM ----</button>
-        <button type="button" class="gear-btn" title="导播台设置" aria-label="导播台设置" aria-expanded="false">⚙</button>
+        <time class="show-clock">60s</time>
+        <div class="hud-tools">
+          <button type="button" class="room-btn" aria-live="polite">ROOM ----</button>
+          <button type="button" data-action="toggle-lang"></button>
+          <button type="button" class="gear-btn" aria-expanded="false">⚙</button>
+        </div>
       </header>
 
       <!-- CRT Monitor Wall -->
@@ -381,12 +354,12 @@ export class ConsoleShell {
             <button type="button" class="rule-card" hidden disabled>
               <span class="rule-print">
                 <span class="rule-tags">
-                  <b class="rule-cam"></b><b class="rule-self"></b><strong class="final-badge">×2 终局</strong>
+                  <b class="rule-cam"></b><b class="rule-self"></b><strong class="final-badge"></strong>
                 </span>
                 <strong class="rule-headline"></strong>
                 <span class="rule-subline"></span>
                 <span class="rule-keys"><kbd class="rule-minus"></kbd><kbd class="rule-plus"></kbd></span>
-                <span class="rule-hint">点击或按键跳过</span>
+                <span class="rule-hint"></span>
                 <span class="rule-time" aria-hidden="true"><span class="rule-time-fill"></span></span>
               </span>
             </button>
@@ -395,7 +368,7 @@ export class ConsoleShell {
 
         <!-- Dual Secondary Preview / Replay CRT Monitors -->
         <aside class="side-monitors">
-          <div class="mini-monitor-bezel" data-slot="0" title="副监视器 · 点击切换节目模式">
+          <div class="mini-monitor-bezel" data-slot="0">
             <span class="rivet r-tl"></span>
             <span class="rivet r-tr"></span>
             <span class="rivet r-bl"></span>
@@ -409,7 +382,7 @@ export class ConsoleShell {
             </div>
           </div>
 
-          <div class="mini-monitor-bezel" data-slot="1" title="副监视器 · 点击切换节目模式">
+          <div class="mini-monitor-bezel" data-slot="1">
             <span class="rivet r-tl"></span>
             <span class="rivet r-tr"></span>
             <span class="rivet r-bl"></span>
@@ -430,31 +403,31 @@ export class ConsoleShell {
         <div class="deck-hardware-left">
           <div class="station-plaque">
             <div class="plaque-logo">OTV <span class="plaque-slashes">///</span></div>
-            <div class="plaque-sub">深夜事故局</div>
+            <div class="plaque-sub"></div>
           </div>
-          <div class="tape-note-left">真夜中SP!<br/>事故直播中</div>
+          <div class="tape-note-left"></div>
         </div>
         ${vuMeter('L')}
         <div class="deck-center">
           <div class="arcade-housing">
             <span class="arcade-guide" role="status" data-dir="0" hidden><span></span></span>
 
-            <button type="button" class="arcade-btn btn-minus" aria-label="减号操作" aria-keyshortcuts="A ArrowLeft">
+            <button type="button" class="arcade-btn btn-minus" aria-keyshortcuts="A ArrowLeft">
               <span class="arcade-collar">
                 <span class="arcade-cap">
                   <span class="arcade-glyph">−</span>
-                  <span class="arcade-verb">缩小</span>
+                  <span class="arcade-verb"></span>
                   <span class="arcade-key-hint">A / ←</span>
                 </span>
               </span>
             </button>
 
-            <button type="button" class="arcade-btn btn-plus" aria-label="加号操作" aria-keyshortcuts="D ArrowRight">
+            <button type="button" class="arcade-btn btn-plus" aria-keyshortcuts="D ArrowRight">
               <span class="arcade-collar">
                 <span class="arcade-cap">
                   <span class="arcade-hold" hidden></span>
                   <span class="arcade-glyph">+</span>
-                  <span class="arcade-verb">变大</span>
+                  <span class="arcade-verb"></span>
                   <span class="arcade-key-hint">D / →</span>
                 </span>
               </span>
@@ -478,8 +451,8 @@ export class ConsoleShell {
           </div>
         </div>
         <div class="quick-chat">
-          <button type="button" class="chat-trigger" aria-label="快捷弹幕" aria-expanded="false" title="快捷弹幕 (1–4)">💬</button>
-          <div class="danmaku-bar" hidden aria-label="快捷综艺弹幕">
+          <button type="button" class="chat-trigger" aria-expanded="false">💬</button>
+          <div class="danmaku-bar" hidden>
             ${QUICK_CHATS[1].map((text, i) => `
               <button type="button" class="danmaku-pill" data-idx="${i}">
                 <span class="dm-key">${i + 1}</span><span class="dm-txt">${text}</span>
@@ -489,22 +462,20 @@ export class ConsoleShell {
       </section>
 
       <section class="lobby-card" aria-labelledby="show-title" hidden>
-        <div class="title-badge">● ON AIR! — 60s OF DISASTER</div>
-        <h1 id="show-title"><small>《</small>事故<span>直播中！</span><small>》</small></h1>
-        <p>4 人联机 · 2 个按钮 · 60 秒连翻 3 场车</p>
-        <ol class="lobby-steps" aria-label="三场节目">
-          ${GUIDE_ACTS.map(act => `
-            <li><b>${act.number} ${act.icon}</b> <span>${act.step}</span></li>`).join('')}
-        </ol>
+        <div class="title-badge"></div>
+        <h1 id="show-title"></h1>
+        <p></p>
+        <ol class="lobby-steps"></ol>
         <div class="lobby-actions">
-          <button class="start-show" type="button">🎬 一键开播 <span>AI 秒补位</span></button>
-          <button class="friend-room" type="button" data-open="room">开好友房</button>
+          <button class="start-show" type="button"></button>
+          <button class="friend-room" type="button" data-open="room"></button>
         </div>
-        <nav class="lobby-links" aria-label="导播台工具">
-          <button type="button" data-guide aria-haspopup="dialog">怎么玩</button>·
-          <button type="button" data-leaderboard>排行榜</button>·
-          <button type="button" data-open="avatar">换装</button>·
-          <button type="button" data-mute>🔊 音效</button>
+        <nav class="lobby-links">
+          <button type="button" data-guide aria-haspopup="dialog"></button>·
+          <button type="button" data-leaderboard></button>·
+          <button type="button" data-open="avatar"></button>·
+          <button type="button" data-mute></button>
+          <button type="button" data-action="toggle-lang"></button>
         </nav>
       </section>
 
@@ -512,70 +483,59 @@ export class ConsoleShell {
         <div class="guide-sheet">
           <header>
             <span class="hud-live-tag">● ON AIR</span>
-            <h2 id="guide-title">怎么玩</h2>
-            <span class="guide-tip">跟着亮灯按</span>
-            <button type="button" class="guide-close" aria-label="关闭玩法说明" autofocus>×</button>
+            <h2 id="guide-title"></h2>
+            <span class="guide-tip"></span>
+            <button type="button" data-action="toggle-lang"></button>
+            <button type="button" class="guide-close" autofocus>×</button>
           </header>
-          <div class="guide-acts">
-            ${GUIDE_ACTS.map(act => `
-              <article class="guide-act">
-                <div class="guide-art" aria-hidden="true">
-                  ${act.art.map(key => `<img class="art-${key}" src="${ASSET_FILES[key]}" alt="" loading="lazy" draggable="false">`).join('')}
-                </div>
-                <h3><b class="rule-cam">CAM ${act.id}</b> <span>${act.icon} ${act.title}</span></h3>
-                <p>${act.rule}</p>
-                <div class="rule-keys">
-                  <kbd class="rule-minus">− ${RULE_CARDS[act.id].minusVerb}</kbd>
-                  <kbd class="rule-plus">${plusBadge(RULE_CARDS[act.id].plusVerb)}</kbd>
-                </div>
-              </article>`).join('')}
-          </div>
-          <button type="button" class="guide-confirm">知道了！一键开播</button>
+          <div class="guide-acts"></div>
+          <button type="button" class="guide-confirm"></button>
         </div>
       </dialog>
 
       <!-- Non-Blocking Broadcast Control Popover -->
-      <div class="studio-popover" role="dialog" aria-label="导播台设置" aria-hidden="true">
+      <div class="studio-popover" role="dialog" aria-hidden="true">
         <div class="pop-header">
           <div class="pop-tabs">
-            <button type="button" class="pop-tab" data-tab="studio">导播台</button>
-            <button type="button" class="pop-tab" data-tab="room">好友房</button>
-            <button type="button" class="pop-tab" data-tab="avatar">换装</button>
-            <button type="button" class="pop-tab" data-tab="mode">模式</button>
+            <button type="button" class="pop-tab" data-tab="studio"></button>
+            <button type="button" class="pop-tab" data-tab="room"></button>
+            <button type="button" class="pop-tab" data-tab="avatar"></button>
+            <button type="button" class="pop-tab" data-tab="mode"></button>
           </div>
-          <button type="button" class="pop-close-btn" aria-label="关闭设置">✕</button>
+          <button type="button" data-action="toggle-lang"></button>
+          <button type="button" class="pop-close-btn">✕</button>
         </div>
 
         <div class="pop-panel" data-panel="studio">
           <div class="studio-menu">
-            <button type="button" class="pop-action-btn" data-guide aria-haspopup="dialog">怎么玩</button>
-            <button type="button" class="pop-action-btn" data-dual>双窗测联机</button>
-            <button type="button" class="pop-action-btn" data-open="avatar">换装</button>
-            <button type="button" class="pop-action-btn" data-open="mode">模式切换<small>60s 三连 / 单幕</small></button>
-            <button type="button" class="pop-action-btn" data-mute>🔊 音效开</button>
-            <button type="button" class="pop-action-btn" data-leaderboard>查看排行榜</button>
-            <button type="button" class="pop-action-btn return-lobby">回到导播台</button>
+            <button type="button" class="pop-action-btn" data-guide aria-haspopup="dialog"></button>
+            <button type="button" class="pop-action-btn" data-dual></button>
+            <button type="button" class="pop-action-btn" data-open="avatar"></button>
+            <button type="button" class="pop-action-btn" data-open="mode"></button>
+            <button type="button" class="pop-action-btn" data-mute></button>
+            <button type="button" class="pop-action-btn" data-leaderboard></button>
+            <button type="button" class="pop-action-btn return-lobby"></button>
           </div>
         </div>
 
         <div class="pop-panel" data-panel="room">
           <div class="pop-room-banner">
             <div>
-              <div class="pop-micro-label">当前演播室房间码</div>
+              <div class="pop-micro-label"></div>
               <div class="pop-room-code-big">----</div>
             </div>
             <span class="pop-net-pill">LOCAL</span>
           </div>
-          <div class="guest-strip" aria-label="演播室席位"></div>
+          <div class="guest-strip"></div>
           <div class="pop-btn-row">
-            <button type="button" class="pop-action-btn is-primary pop-copy-btn">🔗 复制邀请链接</button>
-            <button type="button" class="pop-action-btn pop-dual-btn">双窗测联机</button>
+            <button type="button" class="pop-action-btn is-primary pop-copy-btn"></button>
+            <button type="button" class="pop-action-btn pop-dual-btn"></button>
           </div>
           <div class="pop-join-box">
-            <label class="pop-micro-label" for="join-room-input">输入好友房间码加入（4–8 位）</label>
+            <label class="pop-micro-label" for="join-room-input"></label>
             <div class="pop-join-row">
-              <input id="join-room-input" class="pop-join-input" type="text" maxlength="8" placeholder="例如 A1B2" autocomplete="off" spellcheck="false" />
-              <button type="button" class="pop-join-btn">加入演播室</button>
+              <input id="join-room-input" class="pop-join-input" type="text" maxlength="8" autocomplete="off" spellcheck="false" />
+              <button type="button" class="pop-join-btn"></button>
             </div>
             <div class="pop-join-status"></div>
           </div>
@@ -583,25 +543,25 @@ export class ConsoleShell {
 
         <div class="pop-panel" data-panel="avatar">
           <div class="av-group">
-            <div class="pop-micro-label">嘉宾代表色</div>
+            <div class="pop-micro-label"></div>
             <div class="av-color-row"></div>
           </div>
           <div class="av-group">
-            <div class="pop-micro-label">头饰</div>
+            <div class="pop-micro-label"></div>
             <div class="av-hat-row"></div>
           </div>
           <div class="av-group">
-            <div class="pop-micro-label">眼镜特效</div>
+            <div class="pop-micro-label"></div>
             <div class="av-glasses-row"></div>
           </div>
           <div class="av-group">
-            <div class="pop-micro-label">席位徽章</div>
+            <div class="pop-micro-label"></div>
             <div class="av-badge-row"></div>
           </div>
         </div>
 
         <div class="pop-panel" data-panel="mode">
-          <div class="pop-micro-label">选择模式，立即开播</div>
+          <div class="pop-micro-label"></div>
           <div class="pop-mode-list"></div>
         </div>
       </div>
@@ -611,7 +571,136 @@ export class ConsoleShell {
     `;
   }
 
+  private syncLanguage(): void {
+    // Keep the live canvases, input, focus, open panels and button listeners intact.
+    const label = (selector: string, value: string, attr?: string) => {
+      this.shellEl.querySelectorAll(selector).forEach(el => {
+        if (attr) el.setAttribute(attr, value);
+        else el.textContent = value;
+      });
+    };
+    label('[data-action="toggle-lang"]', t('EN', '中文'));
+    label('[data-action="toggle-lang"]', t('切换到英文', 'Switch to Chinese'), 'aria-label');
+    label('.final-badge', t('×2 终局', '×2 Finale'));
+    label('.rule-hint', t('点击或按键跳过', 'Click or press any key'));
+    label('.plaque-sub', t('深夜事故局', 'LATE NIGHT TV'));
+    label('.lobby-card p', t('4 人联机 · 2 个按钮 · 60 秒连翻 3 场车', '4 Players · 2 Buttons · 60s of Pure Chaos'));
+    label('.friend-room', t('开好友房', 'Party Room'));
+    label('[data-guide]', t('怎么玩', 'How To'));
+    label('.lobby-links [data-leaderboard]', t('排行榜', 'Ranks'));
+    label('[data-open="avatar"]', t('换装', 'Style'));
+    label('#guide-title', t('怎么玩', 'HOW TO PLAY'));
+    label('.guide-tip', t('跟着亮灯按', 'Follow the lights'));
+    label('.pop-tab[data-tab="studio"]', t('导播台', 'Studio'));
+    label('.pop-tab[data-tab="room"]', t('好友房', 'Room'));
+    label('.pop-tab[data-tab="avatar"]', t('换装', 'Style'));
+    label('.pop-tab[data-tab="mode"]', t('模式', 'Mode'));
+    label('[data-dual], .pop-dual-btn', t('双窗测联机', '2-Tab Test'));
+    label('.studio-menu [data-leaderboard]', t('查看排行榜', 'Leaderboard'));
+    label('.return-lobby', t('回到导播台', 'Lobby'));
+    label('.pop-room-banner .pop-micro-label', t('当前演播室房间码', 'Room code'));
+    label('.pop-copy-btn', t('🔗 复制邀请链接', '🔗 Copy Invite'));
+    label('[for="join-room-input"]', t('输入好友房间码加入（4–8 位）', 'Enter a room code (4–8 characters)'));
+    label('.pop-join-btn', t('加入演播室', 'Join Room'));
+    label('.av-group:nth-child(1) .pop-micro-label', t('嘉宾代表色', 'Color'));
+    label('.av-group:nth-child(2) .pop-micro-label', t('头饰', 'Hat'));
+    label('.av-group:nth-child(3) .pop-micro-label', t('眼镜特效', 'Glasses'));
+    label('.av-group:nth-child(4) .pop-micro-label', t('席位徽章', 'Badge'));
+    label('[data-panel="mode"] .pop-micro-label', t('选择模式，立即开播', 'Pick a mode to go live'));
+    label('.show-dots', t('节目进度', 'Show progress'), 'aria-label');
+    label('.show-clock', t('剩余直播时间', 'Time left'), 'aria-label');
+    label('.room-btn', t('复制邀请链接', 'Copy invite link'), 'title');
+    label('.gear-btn, .studio-popover', t('导播台设置', 'Studio settings'), 'aria-label');
+    label('.gear-btn', t('导播台设置', 'Studio settings'), 'title');
+    label('.mini-monitor-bezel', t('副监视器 · 点击切换节目模式', 'Switch show mode'), 'title');
+    label('.chat-trigger, .danmaku-bar', t('快捷弹幕', 'Quick chat'), 'aria-label');
+    label('.chat-trigger', t('快捷弹幕 (1–4)', 'Quick chat (1–4)'), 'title');
+    label('.lobby-steps', t('三场节目', 'Three acts'), 'aria-label');
+    label('.lobby-links', t('导播台工具', 'Studio tools'), 'aria-label');
+    label('.guide-close', t('关闭玩法说明', 'Close instructions'), 'aria-label');
+    label('.studio-popover .pop-close-btn', t('关闭设置', 'Close settings'), 'aria-label');
+    label('.guest-strip', t('演播室席位', 'Studio seats'), 'aria-label');
+    label('.pop-join-input', t('例如 A1B2', 'e.g. A1B2'), 'placeholder');
+    label('.title-badge', t('● ON AIR! — 60s OF DISASTER', '● 60 SECONDS OF DISASTER'));
+    label('#show-title', t('《事故直播中！》', 'ON AIR!'), 'aria-label');
+    this.q('#show-title').innerHTML = t(
+      '<small>《</small>事故<span>直播中！</span><small>》</small>', 'ON <span>AIR!</span>'
+    );
+    this.q('.start-show').innerHTML = `🎬 ${t('一键开播', 'GO LIVE!')} <span>${t('AI 秒补位', 'Instant AI')}</span>`;
+    this.q('.tape-note-left').innerHTML = `${t('真夜中SP!', 'MIDNIGHT SP!')}<br>${t('事故直播中', 'LIVE CHAOS!')}`;
+    this.q('[data-open="mode"]').innerHTML =
+      `${t('模式切换', 'Mode')}<small>${t('60s 三连 / 单幕', 'Medley / Solo')}</small>`;
+    const acts = guideActs();
+    this.q('.lobby-steps').innerHTML = acts.map(act => `
+      <li><b>${act.number} ${act.icon}</b> <span>${act.step}</span></li>`).join('');
+    this.q('.guide-acts').innerHTML = acts.map(act => `
+      <article class="guide-act">
+        <div class="guide-art" aria-hidden="true">
+          ${act.art.map(key => `<img class="art-${key}" src="${ASSET_FILES[key]}" alt="" loading="lazy" draggable="false">`).join('')}
+        </div>
+        <h3><b class="rule-cam">CAM ${act.id}</b> <span>${act.icon} ${act.title}</span></h3>
+        <p>${act.rule}</p>
+        <div class="rule-keys">
+          <kbd class="rule-minus">− ${RULE_CARDS[act.id].minusVerb}</kbd>
+          <kbd class="rule-plus">${plusBadge(RULE_CARDS[act.id].plusVerb)}</kbd>
+        </div>
+      </article>`).join('');
+    this.populateStaticPopoverControls();
+    this.popoverJoinStatusEl.textContent = this.joinMessage();
+    this.toastEl.textContent = this.toastMessage();
+    if (this.roomBtn.classList.contains('is-copied')) {
+      this.roomBtn.textContent = this.popoverCopyBtn.textContent = t('已复制!', 'Copied!');
+    }
+
+    this.lastMuted = null;
+    this.lastSeatsSig = this.lastAvatarSig = this.frozenFrame = '';
+    for (const cache of this.miniCache) cache.camId = 0;
+    this.lastMiniRenderMs = -Infinity;
+    const snapshot = this.lastSnapshot;
+    if (!snapshot) return;
+    this.syncActChrome(snapshot, this.acts[snapshot.activeAct]);
+    this.syncRuleCard(snapshot, false);
+    if (!snapshot.isPreview) this.syncMetaUi(snapshot);
+  }
+
   private populateStaticPopoverControls(): void {
+    const AVATAR_SWATCHES = [
+      { idx: 0, hex: '#FFD84D', name: t('柠檬黄', 'Lemon') },
+      { idx: 1, hex: '#FF5E8A', name: t('桃红粉', 'Pink') },
+      { idx: 2, hex: '#35D4FF', name: t('青天蓝', 'Sky Blue') },
+      { idx: 3, hex: '#4BE38A', name: t('薄荷绿', 'Mint') },
+      { idx: 4, hex: '#FF8A3D', name: t('橘子橙', 'Orange') },
+      { idx: 5, hex: '#C084FC', name: t('葡萄紫', 'Grape') },
+    ];
+
+    const HAT_OPTIONS: Array<{ id: AvatarStyle['hatId']; icon: string; label: string }> = [
+      { id: 'grad', icon: '🎓', label: t('学士帽', 'Grad') },
+      { id: 'crown', icon: '👑', label: t('小皇冠', 'Crown') },
+      { id: 'party', icon: '🎉', label: t('派对帽', 'Party') },
+      { id: 'headband', icon: '🔥', label: t('热血带', 'Band') },
+    ];
+
+    const GLASSES_OPTIONS: Array<{ id: AvatarStyle['glassesId']; icon: string; label: string }> = [
+      { id: 'none', icon: '—', label: t('无', 'None') },
+      { id: 'round', icon: '👓', label: t('圆镜', 'Round') },
+      { id: 'shades', icon: '🕶', label: t('墨镜', 'Shades') },
+      { id: 'spiral', icon: '🌀', label: t('晕眩', 'Dizzy') },
+    ];
+
+    const BADGE_OPTIONS: Array<{ id: AvatarStyle['badgeId']; icon: string; label: string }> = [
+      { id: 'star', icon: '★', label: t('星', 'Star') },
+      { id: 'heart', icon: '♥', label: t('心', 'Heart') },
+      { id: 'diamond', icon: '◆', label: t('钻', 'Gem') },
+      { id: 'club', icon: '♣', label: t('花', 'Club') },
+    ];
+
+    const MODE_OPTIONS: Array<{ id: GameMode; title: string; desc: string }> = [
+      { id: 'medley', title: t('📺 60秒三连直播', '📺 60s Medley'), desc: t('CAM 1 → CAM 2 → CAM 3 ×2 终极决战', 'CAM 1 → CAM 2 → CAM 3 ×2 Finale') },
+      { id: 'act1', title: t('🐡 单玩 CAM 1', '🐡 CAM 1 Solo'), desc: t('河豚毕业照 · 60秒膨胀互坑特辑', 'Puffer Photo · 60s of Big Egos') },
+      { id: 'act2', title: t('🎂 单玩 CAM 2', '🎂 CAM 2 Solo'), desc: t('吹蜡烛别吹爷爷 · 假发保卫战', 'Birthday Bash · Save the Wig!') },
+      { id: 'act3', title: t('👑 单玩 CAM 3', '👑 CAM 3 Solo'), desc: t('朕要滑下去了 · 龙轿狂飙护驾', 'Royal Ride · Keep Him Aboard!') },
+    ];
+
     this.avatarColorRow.innerHTML = AVATAR_SWATCHES.map(
       (c) =>
         `<button type="button" class="av-swatch-btn" data-color="${c.idx}" title="${c.name}" aria-label="${c.name}" style="--sw:${c.hex}"></button>`
@@ -644,6 +733,10 @@ export class ConsoleShell {
 
   private bindEvents(): void {
     const { signal } = this.listeners;
+    this.shellEl.addEventListener('click', event => {
+      if (event.target instanceof Element && event.target.closest('[data-action="toggle-lang"]')
+        && !this.lastSnapshot?.isPreview) toggleLang();
+    }, { signal });
     const bindArcade = (btn: HTMLButtonElement, dir: ActionDir) => {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
@@ -679,8 +772,8 @@ export class ConsoleShell {
     }, { signal });
     window.addEventListener('pointerdown', (e) => {
       if (!(e.target instanceof Element)) return;
-      if (!e.target.closest('.quick-chat')) this.setChatOpen(false);
-      if (this.popoverOpen && !e.target.closest('.studio-popover, .gear-btn, [data-open], .mini-monitor-bezel')) {
+      if (!e.target.closest('.quick-chat, [data-action="toggle-lang"]')) this.setChatOpen(false);
+      if (this.popoverOpen && !e.target.closest('.studio-popover, .gear-btn, [data-action="toggle-lang"], [data-open], .mini-monitor-bezel')) {
         this.setPopoverOpen(false);
       }
     }, { capture: true, signal });
@@ -730,7 +823,7 @@ export class ConsoleShell {
       this.setPopoverOpen(false);
       if (this.lastSnapshot?.phase === 'lobby') return;
       if (!this.lastSnapshot?.isHost) {
-        this.showToast('直播中仅房主可返回导播台');
+        this.showToast(() => t('直播中仅房主可返回导播台', 'Only the host can end the show.'));
         return;
       }
       this.callbacks.onReturnToLobby?.();
@@ -755,20 +848,19 @@ export class ConsoleShell {
       const code = this.popoverJoinInput.value.trim().toUpperCase();
       if (this.popoverJoinBtn.disabled) return;
       if (!/^[A-Z0-9_-]{4,8}$/.test(code)) {
-        this.popoverJoinStatusEl.textContent = '请输入 4–8 位房间码';
+        this.setJoinStatus(() => t('请输入 4–8 位房间码', 'Enter a 4–8 character code.'));
         return;
       }
       this.popoverJoinBtn.disabled = true;
-      this.popoverJoinStatusEl.textContent = `正在接入演播室 ${code}`;
+      this.setJoinStatus(() => t(`正在接入演播室 ${code}`, `Joining ${code}…`));
       try {
         await this.callbacks.onJoinRoom(code);
-        this.popoverJoinStatusEl.textContent = `✅ 已接入房间 ${code}`;
+        this.setJoinStatus(() => t(`✅ 已接入房间 ${code}`, `✅ Joined ${code}`));
         this.popoverJoinInput.value = '';
-        this.showToast(`📡 已进入房间 ${code}`);
+        this.showToast(() => t(`📡 已进入房间 ${code}`, `📡 Joined room ${code}`));
         if (this.activePopoverTab === 'room') this.setPopoverOpen(false);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '房间连接失败';
-        this.popoverJoinStatusEl.textContent = `⚠ ${msg}`;
+      } catch {
+        this.setJoinStatus(() => t('⚠ 房间连接失败', '⚠ Could not join. Check the code.'));
       } finally {
         this.popoverJoinBtn.disabled = false;
       }
@@ -887,21 +979,30 @@ export class ConsoleShell {
     this.setChatOpen(false);
   }
 
+  private syncRoomButton(): void {
+    const code = this.lastRoomCode || 'LIVE';
+    const prefix = document.createElement('span');
+    prefix.textContent = 'ROOM ';
+    this.roomBtn.classList.toggle('long-code', code.length > 6);
+    this.roomBtn.replaceChildren(prefix, code);
+  }
+
   private async handleCopyInvite(): Promise<void> {
     try {
       await this.callbacks.onCopyInvite();
       if (this.listeners.signal.aborted) return;
-      this.roomBtn.textContent = '已复制!';
+      this.roomBtn.textContent = t('已复制!', 'Copied!');
       this.roomBtn.classList.add('is-copied');
-      this.popoverCopyBtn.textContent = '已复制!';
+      this.popoverCopyBtn.textContent = t('已复制!', 'Copied!');
       window.clearTimeout(this.copyTimer);
       this.copyTimer = window.setTimeout(() => {
-        this.roomBtn.textContent = `ROOM ${this.lastRoomCode || 'LIVE'}`;
+        this.syncRoomButton();
         this.roomBtn.classList.remove('is-copied');
-        this.popoverCopyBtn.textContent = '🔗 复制邀请链接';
+        this.popoverCopyBtn.textContent = t('🔗 复制邀请链接', '🔗 Copy Invite');
       }, 1400);
     } catch {
-      this.showToast(`请分享房间码 ${this.lastRoomCode}`);
+      const code = this.lastRoomCode;
+      this.showToast(() => t(`请分享房间码 ${code}`, `Share room code ${code}`));
     }
   }
 
@@ -934,7 +1035,7 @@ export class ConsoleShell {
     const dir = key === 'KeyA' || key === 'ArrowLeft' || key === 'a' || key === 'arrowleft' ? -1
       : key === 'KeyD' || key === 'ArrowRight' || key === 'd' || key === 'arrowright' ? 1 : 0;
     if (snapshot.phase === 'rule_card' && !this.popoverOpen) {
-      if (activate && target instanceof HTMLButtonElement && target.matches('.gear-btn, .room-btn')) return;
+      if (activate && target instanceof HTMLButtonElement && target.matches('.gear-btn, .room-btn, [data-action="toggle-lang"]')) return;
       if (activate || dir || e.key.length === 1 || key === 'Minus' || key === 'Equal' ||
           key === 'NumpadAdd' || key === 'NumpadSubtract' || key === 'NumpadEnter') {
         e.preventDefault();
@@ -976,7 +1077,7 @@ export class ConsoleShell {
     this.popoverEl.classList.toggle('is-open', open);
     this.popoverEl.setAttribute('aria-hidden', open ? 'false' : 'true');
     if (open) {
-      this.popoverJoinStatusEl.textContent = '';
+      this.setJoinStatus(() => '');
     }
   }
 
@@ -988,8 +1089,14 @@ export class ConsoleShell {
     });
   }
 
-  private showToast(message: string): void {
-    this.toastEl.textContent = message;
+  private setJoinStatus(message: () => string): void {
+    this.joinMessage = message;
+    this.popoverJoinStatusEl.textContent = message();
+  }
+
+  private showToast(message: () => string): void {
+    this.toastMessage = message;
+    this.toastEl.textContent = message();
     this.toastEl.classList.add('is-visible');
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
@@ -1127,7 +1234,7 @@ export class ConsoleShell {
     }
 
     if (phase === 'rule_card' && snapshot.ruleCard && !isPreview) {
-      if (changed || previous?.ruleCard?.selfTag !== snapshot.ruleCard.selfTag) {
+      if (!changed && previous?.ruleCard?.selfTag !== snapshot.ruleCard.selfTag) {
         this.q('.rule-self').textContent = snapshot.ruleCard.selfTag;
       }
       const locked = elapsed < (snapshot.ruleCard.skipReadyMs ?? RULE_SKIP_READY_MS);
@@ -1159,16 +1266,19 @@ export class ConsoleShell {
     this.resultModal.update(snapshot, assets);
   }
 
-  private syncRuleCard(snapshot: ShowSnapshot): void {
+  private syncRuleCard(snapshot: ShowSnapshot, entering = true): void {
     const card = snapshot.ruleCard;
     this.ruleCardEl.hidden = snapshot.isPreview || snapshot.phase !== 'rule_card' || !card;
     if (!card || this.ruleCardEl.hidden) return;
-    // Start both animations at the director's current time, including late joins.
-    this.ruleCardEl.style.setProperty('--entry-offset', `-${snapshot.phaseElapsedMs}ms`);
-    this.ruleCardEl.style.setProperty('--rule-duration', `${snapshot.phaseDurationMs}ms`);
+    // Offset a late join once. A language change keeps the existing countdown.
+    if (entering) {
+      this.ruleCardEl.style.setProperty('--entry-offset', `-${snapshot.phaseElapsedMs}ms`);
+      this.ruleCardEl.style.setProperty('--rule-duration', `${snapshot.phaseDurationMs}ms`);
+    }
     this.ruleCardEl.dataset.act = String(card.actId);
     this.q('.rule-card .rule-cam').textContent = `CAM ${card.actId}`;
-    this.q<HTMLElement>('.final-badge').hidden = !card.isFinalX2;
+    this.q('.rule-self').textContent = card.selfTag;
+    this.q<HTMLElement>('.final-badge').hidden = !card.isFinalX2 || card.selfTag.includes('×2');
     this.q('.rule-headline').textContent = card.headline;
     this.q('.rule-subline').textContent = card.subline;
     this.q('.rule-card .rule-minus').textContent = `− ${card.minusVerb}`;
@@ -1176,6 +1286,8 @@ export class ConsoleShell {
   }
 
   private syncActChrome(snapshot: ShowSnapshot, actMod: ActModule): void {
+    this.q('.guide-confirm').textContent = snapshot.phase === 'lobby'
+      ? t('知道了！一键开播', 'GOT IT — GO LIVE!') : t('知道了！继续直播', 'GOT IT!');
     this.q('.camera-name').textContent = actMod.camLabel || `STUDIO CAM ${snapshot.activeAct}`;
     this.camBadgeEl.textContent = `CAM ${snapshot.activeAct}`;
     this.actTitleEl.textContent = DIRECTIVES[snapshot.activeAct];
@@ -1297,14 +1409,14 @@ export class ConsoleShell {
     if (this.lastRoomCode !== snapshot.roomCode) {
       this.lastRoomCode = snapshot.roomCode;
       const codeDisp = snapshot.roomCode || 'LIVE';
-      this.roomBtn.textContent = `ROOM ${codeDisp}`;
+      if (!this.roomBtn.classList.contains('is-copied')) this.syncRoomButton();
       this.popoverRoomCodeEl.textContent = codeDisp;
     }
     if (this.lastMuted !== snapshot.muted) {
       this.lastMuted = snapshot.muted;
       this.shellEl.querySelectorAll('[data-mute]').forEach(btn => {
-        const status = snapshot.muted ? '关' : '开';
-        btn.textContent = `${snapshot.muted ? '🔇' : '🔊'} 音效${this.popoverEl.contains(btn) ? status : ''}`;
+        const status = snapshot.muted ? t('关', ' Off') : t('开', ' On');
+        btn.textContent = `${snapshot.muted ? '🔇' : '🔊'} ${t('音效', 'SFX')}${this.popoverEl.contains(btn) ? status : ''}`;
         btn.setAttribute('aria-pressed', String(!snapshot.muted));
       });
     }
@@ -1530,6 +1642,7 @@ export class ConsoleShell {
   }
 
   public destroy(): void {
+    this.unsubscribeLang();
     this.listeners.abort();
     this.cameraMove?.animation.cancel();
     if (this.guideDialog.open) this.guideDialog.close();

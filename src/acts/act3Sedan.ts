@@ -10,6 +10,7 @@ import type {
   SeatId,
   SeatMeta,
 } from '../engine/types';
+import { getLang, t } from '../engine/i18n';
 import { drawBackdropVeil, drawPlayerLocator, playerLocator } from './act1Puffer';
 
 // ---------------------------------------------------------------------------
@@ -66,8 +67,13 @@ export interface PendingInputRecord {
   wasClutch: boolean;
 }
 
+type CalloutKind = 'clutch' | 'gold' | 'eject' | 'steady';
+type BannerKind = 'start' | 'back' | 'eject';
+
 export interface FloatingCallout {
   id: number;
+  kind: CalloutKind;
+  streak?: number;
   text: string;
   subtext?: string;
   color: string;
@@ -98,6 +104,7 @@ export interface Act3State {
   shakeMs: number; // camera impact shake timer
   flashMs: number; // crash flash timer
   plopBounceMs: number; // comical post-parachute landing squash timer
+  bannerKind: BannerKind;
   bannerText: string;
   bannerSubtext: string;
   bannerColor: string;
@@ -287,9 +294,35 @@ function drawSpriteContained(
   return { drawW, drawH };
 }
 
+function calloutLabel(kind: CalloutKind, streak = 0): string {
+  switch (kind) {
+    case 'clutch': return t('护驾有功!', 'CLUTCH SAVE!');
+    case 'gold': return t('抢到元宝!', 'GOLD GRAB!');
+    case 'eject': return t('护驾失败!', 'ROYAL EJECT!');
+    case 'steady': return streak >= 3 ? `${t('稳住', 'STEADY')} ×${streak}!` : t('稳住龙轿!', 'STEADY!');
+  }
+}
+
+function bannerLabel(kind: BannerKind, single: boolean): string {
+  if (kind === 'back') return t('皇上回轿！继续赶路!', 'BACK ON BOARD!');
+  if (kind === 'eject') return t('护驾失败! ROYAL EJECT!', 'ROYAL EJECT!');
+  return single ? t('起轿！稳住皇上!', 'KEEP HIM STEADY!') : t('×2 最终幕！稳住皇上!', '×2 KEEP HIM STEADY!');
+}
+
+function ejectCaption(dir: ActionDir, names: string[]): string {
+  const side = dir > 0 ? t('右', 'right') : t('左', 'left');
+  return names.length
+    ? names.slice(0, 2).join(' & ') + t(`往${side}猛抬轿，皇上直接起飞！`, ` tipped ${side}! He flew!`)
+    : t(`龙轿猛烈向${side}翻车，皇上御驾升空！`, `Tipped ${side}! His Majesty flew!`);
+}
+
+function streakCaption(sec: number): string {
+  return t(`连续稳住 ${sec} 秒！皇上龙颜大悦！`, `${sec}s steady! His Majesty cheers!`);
+}
+
 function pushCallout(
   state: Act3State,
-  text: string,
+  kind: CalloutKind,
   subtext: string | undefined,
   color: string,
   x: number,
@@ -300,7 +333,9 @@ function pushCallout(
   state.calloutSeq += 1;
   state.callouts.push({
     id: state.calloutSeq,
-    text,
+    kind,
+    streak: kind === 'steady' ? state.cleanStreakSec : undefined,
+    text: calloutLabel(kind, state.cleanStreakSec),
     subtext,
     color,
     x,
@@ -316,12 +351,13 @@ function pushCallout(
 
 function setBanner(
   state: Act3State,
-  text: string,
+  kind: BannerKind,
   subtext: string,
   color: string,
   durationMs: number
 ): void {
-  state.bannerText = text;
+  state.bannerKind = kind;
+  state.bannerText = bannerLabel(kind, state.isSingleActMode);
   state.bannerSubtext = subtext;
   state.bannerColor = color;
   state.bannerMs = durationMs;
@@ -388,10 +424,10 @@ function createRoadEvent(state: Act3State): RoadEventState {
   const dir: ActionDir = Math.abs(state.emperorOffset) > 0.35
     ? (state.emperorOffset > 0 ? -1 : 1) : (nextRand(state) < 0.5 ? -1 : 1);
   const labels: Record<RoadEventKind, [string, string]> = {
-    banana: ['🍌 前方巨型香蕉皮!', 'BANANA SLIP!'],
-    sneeze: ['🤧 皇上惊天大喷嚏!', 'ROYAL SNEEZE!'],
-    gold_ingot: [`💰 天降大金元宝 +${reward(state, 'gold')}!`, 'GOLD INGOT!'],
-    crosswind: ['🌪️ 强横风来袭!', 'CROSSWIND!'],
+    banana: ['🍌 前方巨型香蕉皮!', '🍌 GIANT BANANA PEEL!'],
+    sneeze: ['🤧 皇上惊天大喷嚏!', '🤧 ROYAL MEGA SNEEZE!'],
+    gold_ingot: [`💰 天降大金元宝 +${reward(state, 'gold')}!`, `💰 ROYAL GOLD +${reward(state, 'gold')}!`],
+    crosswind: ['🌪️ 强横风来袭!', '🌪️ HEAVY CROSSWIND!'],
   };
   const [labelZh, labelEn] = labels[kind];
   return { kind, dir, labelZh, labelEn, telegraphMs: TELEGRAPH_MS, telegraphTotalMs: TELEGRAPH_MS, impactAgeMs: 0 };
@@ -616,7 +652,8 @@ function drawOutlinedText(
   fill: string,
   stroke = '#141414',
   lineWidth = 5,
-  align: CanvasTextAlign = 'center'
+  align: CanvasTextAlign = 'center',
+  maxWidth?: number
 ): void {
   ctx.save();
   ctx.font = font;
@@ -625,9 +662,9 @@ function drawOutlinedText(
   ctx.lineJoin = 'round';
   ctx.lineWidth = lineWidth;
   ctx.strokeStyle = stroke;
-  ctx.strokeText(text, x, y);
+  ctx.strokeText(text, x, y, maxWidth);
   ctx.fillStyle = fill;
-  ctx.fillText(text, x, y);
+  ctx.fillText(text, x, y, maxWidth);
   ctx.restore();
 }
 
@@ -941,7 +978,7 @@ function drawComicSpeedLines(
 function drawRoadWarning(ctx: CanvasRenderingContext2D, ev: RoadEventState, time: number): void {
   const blink = Math.floor(time / 145) % 2 === 0;
   const gale = ev.kind === 'crosswind' && !ev.telegraphMs;
-  const label = gale ? (ev.dir > 0 ? '>>> 强横风 >>>' : '<<< 强横风 <<<') : ev.labelZh;
+  const label = gale ? (ev.dir > 0 ? t('>>> 强横风 >>>', '>>> GALE >>>') : t('<<< 强横风 <<<', '<<< GALE <<<')) : t(ev.labelZh, ev.labelEn);
   ctx.save();
   ctx.translate(224, 32);
   ctx.scale(1, 1 + 0.055 * Math.sin(time * 0.023));
@@ -1018,8 +1055,8 @@ function drawBanana(ctx: CanvasRenderingContext2D, ev: RoadEventState, time: num
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    drawOutlinedText(ctx, '⚠ 香蕉皮!', 0, 0, '1000 27px "Microsoft YaHei", sans-serif',
-      flash ? '#fff9d7' : '#ffe234', '#67110c', 4);
+    drawOutlinedText(ctx, t('⚠ 香蕉皮!', '⚠ BANANA!'), 0, 0, '1000 27px "Microsoft YaHei", sans-serif',
+      flash ? '#fff9d7' : '#ffe234', '#67110c', 4, 'center', 142);
     ctx.restore();
     ctx.save();
     ctx.scale(ev.dir, 1);
@@ -1106,7 +1143,7 @@ function drawRoyalSneeze(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    drawOutlinedText(ctx, '阿——嚏!!', 0, 3, '1000 40px "Microsoft YaHei", sans-serif', '#ed1830', '#461322', 4);
+    drawOutlinedText(ctx, t('阿——嚏!!', 'A-CHOOO!!'), 0, 3, '1000 40px "Microsoft YaHei", sans-serif', '#ed1830', '#461322', 4, 'center', 191);
   } else {
     const t = ev.impactAgeMs / BLAST_MS;
     const length = 85 + 430 * (1 - (1 - t) ** 4);
@@ -1146,6 +1183,10 @@ function drawRoyalSneeze(
     }
   }
   ctx.restore();
+}
+
+function goldPointer(dir: number): string {
+  return dir < 0 ? t('← 抢元宝!', '← GRAB GOLD!') : t('抢元宝! →', 'GRAB GOLD! →');
 }
 
 function drawRoyalGold(
@@ -1220,9 +1261,9 @@ function drawRoyalGold(
   const bounce = Math.abs(Math.sin(t * 7)) * 11;
   drawOutlinedText(ctx, `+${reward(state, 'gold')}!`, 0, -68 - bounce,
     '1000 43px "Arial Black", sans-serif', '#ffdf2f', '#49101b', 8);
-  const pointer = ev.dir < 0 ? '← 抢元宝!' : '抢元宝! →';
+  const pointer = goldPointer(ev.dir);
   drawOutlinedText(ctx, pointer, 0, 70, '1000 30px "Microsoft YaHei", sans-serif',
-    Math.sin(t * 21) > 0 ? '#fffccc' : '#ffdd25', '#840e1f', 7);
+    Math.sin(t * 21) > 0 ? '#fffccc' : '#ffdd25', '#840e1f', 7, 'center', 215);
   ctx.restore();
 }
 
@@ -2550,11 +2591,11 @@ function drawVarietyStamp(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = primary;
-  ctx.fillText(mainText, 0, -10);
+  ctx.fillText(mainText, 0, -10, bw - 34);
 
   // Subtext
   ctx.font = '900 18px system-ui, sans-serif';
-  ctx.fillText(subText, 0, 24);
+  ctx.fillText(getLang() === 'en' ? (isFail ? 'MAN OVERBOARD!' : 'PERFECT BALANCE!') : subText, 0, 24, bw - 34);
 
   ctx.restore();
 }
@@ -2662,8 +2703,8 @@ function drawBalanceArcGauge(
   const ly = arcCenterY + Math.sin(startA - 0.075) * arcRadius;
   const rx = cx + Math.cos(endA + 0.075) * arcRadius;
   const ry = arcCenterY + Math.sin(endA + 0.075) * arcRadius;
-  drawOutlinedText(ctx, '◀左', lx, ly + 2, '900 14px "Microsoft YaHei", system-ui, sans-serif', '#5EEAD4', '#141414', 4);
-  drawOutlinedText(ctx, '右▶', rx, ry + 2, '900 14px "Microsoft YaHei", system-ui, sans-serif', '#FB7185', '#141414', 4);
+  drawOutlinedText(ctx, t('◀左', '◀L'), lx, ly + 2, '900 14px "Microsoft YaHei", system-ui, sans-serif', '#5EEAD4', '#141414', 4);
+  drawOutlinedText(ctx, t('右▶', 'R▶'), rx, ry + 2, '900 14px "Microsoft YaHei", system-ui, sans-serif', '#FB7185', '#141414', 4);
 
   ctx.restore();
 }
@@ -2676,9 +2717,9 @@ function drawBroadcastFeedback(ctx: CanvasRenderingContext2D, state: Act3State):
   ctx.textAlign = 'center';
   const alert = state.bannerMs > 0;
   const slipping = Math.abs(state.emperorOffset) > 0.62;
-  const label = alert ? state.bannerText : slipping
-    ? (state.emperorOffset > 0 ? '快按 − 左扶!' : '快按 + 右扶!')
-    : state.isSingleActMode ? '稳住龙轿!' : '×2 终极护驾!';
+  const label = alert ? bannerLabel(state.bannerKind, state.isSingleActMode) : slipping
+    ? (state.emperorOffset > 0 ? t('快按 − 左扶!', '− PUSH LEFT!') : t('快按 + 右扶!', '+ PUSH RIGHT!'))
+    : state.isSingleActMode ? t('稳住龙轿!', 'STEADY!') : t('×2 终极护驾!', '×2 FINALE!');
   const color = alert ? state.bannerColor : slipping ? '#FF9575' : '#FFDF66';
   ctx.fillStyle = '#281525';
   ctx.strokeStyle = color;
@@ -2704,7 +2745,7 @@ function drawBroadcastFeedback(ctx: CanvasRenderingContext2D, state: Act3State):
     ctx.lineWidth = 5;
     ctx.strokeStyle = '#141414';
     ctx.fillStyle = active.color;
-    const text = `${active.text} ${active.subtext ?? ''}`;
+    const text = `${calloutLabel(active.kind, active.streak)} ${active.subtext ?? ''}`;
     ctx.strokeText(text, 0, 0, 182);
     ctx.fillText(text, 0, 0, 182);
   }
@@ -2778,8 +2819,9 @@ function createInitialState(seed: number, isSingleActMode: boolean): Act3State {
     shakeMs: 0,
     flashMs: 0,
     plopBounceMs: 0,
-    bannerText: isSingleActMode ? '起轿！稳住皇上!' : '×2 最终幕！稳住皇上!',
-    bannerSubtext: '左扶 / 右扶 · 别把朕甩出去!',
+    bannerKind: 'start',
+    bannerText: bannerLabel('start', isSingleActMode),
+    bannerSubtext: t('左扶 / 右扶 · 别把朕甩出去!', 'Tilt L/R · Keep me in!'),
     bannerColor: '#FACC15',
     bannerMs: 1450,
 
@@ -2787,7 +2829,7 @@ function createInitialState(seed: number, isSingleActMode: boolean): Act3State {
     ejectDurationMs: EJECT_DURATION_MS,
     ejectDir: 1,
     ejectCount: 0,
-    stampText: '护驾失败!',
+    stampText: t('护驾失败!', 'ROYAL EJECT!'),
     stampSubtext: 'ROYAL EJECT!',
     stampOutcome: 'fail',
 
@@ -2962,7 +3004,7 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
         ctx.emitSfx({ type: 'perfect', intensity: 0.75 });
         pushCallout(
           state,
-          '护驾有功!',
+          'clutch',
           `+${pts}`,
           meta.color,
           PIVOT_X + clamp(state.emperorOffset * 80, -140, 140),
@@ -3003,7 +3045,7 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
         state.seats[i].guilty = false;
       }
       ctx.emitSfx({ type: 'tilt', intensity: 0.6 });
-      setBanner(state, '皇上回轿！继续赶路!', 'BACK ON CUSHION!', '#34D399', 850);
+      setBanner(state, 'back', 'BACK ON CUSHION!', '#34D399', 850);
     }
     return;
   }
@@ -3067,7 +3109,7 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
       state.shimmerMs = 480;
       state.shakeMs = Math.max(state.shakeMs, 190);
       ctx.emitSfx({ type: 'perfect', intensity: 1 });
-      pushCallout(state, '抢到元宝!', `+${pts}!`, '#FFDD32', PIVOT_X + grabSide * 260, 185, 1.3, 1200);
+      pushCallout(state, 'gold', `+${pts}!`, '#FFDD32', PIVOT_X + grabSide * 260, 185, 1.3, 1200);
     }
   }
 
@@ -3083,7 +3125,7 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
     state.survivalAccumMs = 0;
     state.shakeMs = 540;
     state.flashMs = 190;
-    state.stampText = '护驾失败!';
+    state.stampText = t('护驾失败!', 'ROYAL EJECT!');
     state.stampSubtext = 'ROYAL EJECT!';
     state.stampOutcome = 'fail';
 
@@ -3104,17 +3146,13 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
       }
     }
 
-    const dirZh = ejectDir > 0 ? '右' : '左';
-    const caption =
-      culpritNames.length > 0
-        ? `${culpritNames.slice(0, 2).join(' & ')}往${dirZh}猛抬轿，皇上直接起飞！`
-        : `龙轿猛烈向${dirZh}翻车，皇上御驾升空！`;
+    const caption = ejectCaption(ejectDir, culpritNames);
 
-    setBanner(state, '护驾失败! ROYAL EJECT!', caption, '#EF4444', 1350);
+    setBanner(state, 'eject', caption, '#EF4444', 1350);
     pushCallout(
       state,
-      '护驾失败!',
-      culpritNames.length > 0 ? `${culpritNames[0]} -15` : 'ROYAL EJECT!',
+      'eject',
+      culpritNames.length > 0 ? `${culpritNames[0]} -15` : undefined,
       '#EF4444',
       PIVOT_X,
       142,
@@ -3128,13 +3166,13 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
       roundIndex: state.ejectCount,
       outcome: 'fail',
       dramaScore: 92 + Math.min(8, state.ejectCount * 2),
-      stampText: '护驾失败!',
+      stampText: t('护驾失败!', 'ROYAL EJECT!'),
       caption,
       stateCopy: cloneStateForSnapshot(state, {
         tiltAngle: ejectDir * Math.max(0.54, Math.abs(state.tiltAngle)),
         ejectTimerMs: Math.round(EJECT_DURATION_MS * 0.58),
         snapshotEjectProgress: 0.42,
-        stampText: '护驾失败!',
+        stampText: t('护驾失败!', 'ROYAL EJECT!'),
         stampSubtext: 'ROYAL EJECT!',
         stampOutcome: 'fail',
       }),
@@ -3175,7 +3213,7 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
 
       pushCallout(
         state,
-        state.cleanStreakSec >= 3 ? `稳住 ×${state.cleanStreakSec}!` : '稳住龙轿!',
+        'steady',
         `+${pts}`,
         '#34D399',
         PIVOT_X,
@@ -3193,13 +3231,13 @@ function stepHostSubstep(state: Act3State, clampedDtMs: number, ctx: ActContext)
           roundIndex: Math.max(1, state.ejectCount + 1),
           outcome: 'perfect',
           dramaScore: 76 + Math.min(12, state.cleanStreakSec),
-          stampText: '完美护驾!',
-          caption: `连续稳住 ${state.cleanStreakSec} 秒！皇上龙颜大悦！`,
+          stampText: t('完美护驾!', 'ROYAL GUARD!'),
+          caption: streakCaption(state.cleanStreakSec),
           stateCopy: cloneStateForSnapshot(state, {
             ejectTimerMs: 0,
             snapshotEjectProgress: undefined,
             shimmerMs: 460,
-            stampText: '完美护驾!',
+            stampText: t('完美护驾!', 'ROYAL GUARD!'),
             stampSubtext: 'ROYAL ESCORT!',
             stampOutcome: 'perfect',
           }),
@@ -3308,40 +3346,40 @@ function getHudInfo(state: Act3State, _mySeatId?: SeatId): ActHudInfo {
   if (!isEjecting) {
     if (absOff > 0.22) {
       suggestedDir = state.emperorOffset < 0 ? 1 : -1;
-      guideHint = suggestedDir === 1 ? '按 + 往右扶稳!' : '按 − 往左扶稳!';
+      guideHint = suggestedDir === 1 ? t('按 + 往右扶稳!', 'Press + to Push Right!') : t('按 − 往左扶稳!', 'Press − to Push Left!');
     } else if (state.elapsedMs < 3000) {
-      guideHint = '轻按左右保持平衡';
+      guideHint = t('轻按左右保持平衡', 'Tap − / + to Balance');
     }
   }
 
-  let statusText = '左扶 / 右扶 · 稳住龙轿!';
+  let statusText = t('左扶 / 右扶 · 稳住龙轿!', 'TILT L/R · STEADY!');
   if (isEjecting) {
-    statusText = '护驾失败！皇上御驾升空！';
+    statusText = t('护驾失败！皇上御驾升空！', 'ROYAL EJECT!');
   } else if (rescueOnly) {
-    statusText = state.emperorOffset > 0 ? '危险！快按【− 左扶】救驾！' : '危险！快按【+ 右扶】救驾！';
+    statusText = state.emperorOffset > 0 ? t('危险！快按【− 左扶】救驾！', 'DANGER! − LEFT!') : t('危险！快按【+ 右扶】救驾！', 'DANGER! + RIGHT!');
   } else if (state.activeEvent && state.activeEvent.telegraphMs > 0) {
-    statusText = `⚠ ${state.activeEvent.labelZh}`;
+    statusText = `⚠ ${t(state.activeEvent.labelZh, state.activeEvent.labelEn)}`;
   } else if (state.bonus.active) {
-    statusText = state.bonus.offset < 0 ? '← 抢元宝!' : '抢元宝! →';
+    statusText = goldPointer(state.bonus.offset);
   } else if (state.activeEvent?.kind === 'crosswind') {
-    statusText = state.activeEvent.dir > 0 ? '>>> 强横风 >>>' : '<<< 强横风 <<<';
+    statusText = state.activeEvent.dir > 0 ? t('>>> 强横风 >>>', '>>> GALE >>>') : t('<<< 强横风 <<<', '<<< GALE <<<');
   } else if (state.cleanStreakSec >= 3) {
-    statusText = `完美护驾 ${state.cleanStreakSec}s！皇上龙颜大悦！`;
+    statusText = t(`完美护驾 ${state.cleanStreakSec}s！皇上龙颜大悦！`, `ROYAL GUARD! ${state.cleanStreakSec}s`);
   }
 
   const countdownText = isEjecting
-    ? '护驾失败!'
+    ? t('护驾失败!', 'ROYAL EJECT!')
     : state.cleanStreakSec >= 2
-      ? `稳住 ${state.cleanStreakSec}s`
+      ? `${t('稳住', 'STEADY')} ${state.cleanStreakSec}s`
       : state.isSingleActMode
-        ? '护驾中'
+        ? t('护驾中', 'ON GUARD')
         : '×2 FINALE';
 
   return {
     suggestedDir,
     guideHint,
     meterRatio: clamp(isEjecting ? 1 : Math.max(absOff, absTilt / MAX_TILT_ANGLE), 0, 1),
-    meterLabel: state.isSingleActMode ? '平衡危险度' : '×2 平衡危险度',
+    meterLabel: state.isSingleActMode ? t('平衡危险度', 'TILT RISK') : t('×2 平衡危险度', '×2 TILT RISK'),
     danger,
     rescueOnly,
     countdownText,
@@ -3506,7 +3544,7 @@ function renderSceneCore(
       if (p >= 0.06 && p <= 0.88) {
         drawVarietyStamp(
           ctx2d,
-          state.stampText,
+          t('护驾失败!', 'ROYAL EJECT!'),
           state.stampSubtext,
           state.stampOutcome,
           (p - 0.06) / 0.82,
@@ -3522,7 +3560,7 @@ function renderSceneCore(
   if (isSnapshot) {
     drawVarietyStamp(
       ctx2d,
-      state.stampText || (state.ejectTimerMs > 0 ? '护驾失败!' : '完美护驾!'),
+      state.stampText || (state.ejectTimerMs > 0 ? t('护驾失败!', 'ROYAL EJECT!') : t('完美护驾!', 'ROYAL GUARD!')),
       state.stampSubtext || (state.ejectTimerMs > 0 ? 'ROYAL EJECT!' : 'ROYAL ESCORT!'),
       state.stampOutcome || (state.ejectTimerMs > 0 ? 'fail' : 'perfect'),
       0.55,
@@ -3543,7 +3581,7 @@ function renderSceneCore(
     for (const slot of BEARER_SLOTS) {
       drawBearerPill(ctx2d, slot, getSeatSafe(seats, slot.seatId), state, slot.seatId === mySeatId);
     }
-    const pickup = state.callouts.find(c => c.text === '抢到元宝!');
+    const pickup = state.callouts.find(c => c.kind === 'gold');
     if (pickup) {
       const p = pickup.ageMs / pickup.durationMs;
       ctx2d.globalAlpha = Math.min(1, (1 - p) * 4);
@@ -3624,11 +3662,20 @@ function renderSnapshot(
     bonus: raw?.bonus ? { ...base.bonus, ...raw.bonus } : base.bonus,
     activeEvent: null,
     callouts: [],
-    stampText: snap.stampText || raw?.stampText || (snap.outcome === 'fail' ? '护驾失败!' : '完美护驾!'),
+    stampText: snap.outcome === 'safe' ? snap.stampText : snap.outcome === 'fail' ? t('护驾失败!', 'ROYAL EJECT!') : t('完美护驾!', 'ROYAL GUARD!'),
     stampSubtext:
       raw?.stampSubtext || (snap.outcome === 'fail' ? 'ROYAL EJECT!' : 'ROYAL ESCORT!'),
     stampOutcome: snap.outcome,
   };
+
+  if (raw?.seats && !Object.isFrozen(snap)) {
+    if (snap.outcome === 'fail') {
+      const names = snapState.seats.flatMap((seat, i) => seat.guilty ? [getSeatSafe(snap.seatsCopy, i as SeatId).name] : []);
+      snap.caption = ejectCaption(snapState.ejectDir, names);
+    } else if (snap.outcome === 'perfect') {
+      snap.caption = streakCaption(snapState.cleanStreakSec);
+    }
+  }
 
   renderSceneCore(
     ctx2d,
@@ -3648,13 +3695,15 @@ function renderSnapshot(
 export const act3Sedan = {
   id: 3,
   camLabel: 'STUDIO CAM 3',
-  titleZh: '朕要滑下去了！',
+  get titleZh() { return t('朕要滑下去了！', 'Your Majesty Is Sliding!'); },
   titleEn: 'Your Majesty Is Sliding!',
-  verbCardZh: '左扶 / 右扶 · ×2 终极护驾!',
+  get verbCardZh() { return t('左扶 / 右扶 · ×2 终极护驾!', 'TILT LEFT / RIGHT · ×2 FINALE!'); },
   verbCardEn: 'TILT LEFT / RIGHT · ×2 FINALE!',
-  minusLabel: '左扶',
-  plusLabel: '右扶',
-  quickChats: ['救驾！！！', '谁往那边猛抬轿?!', '别贪金元宝！', '皇上飞上天了哈哈'],
+  get minusLabel() { return t('左扶', 'LEFT'); },
+  get plusLabel() { return t('右扶', 'RIGHT'); },
+  get quickChats(): ActModule['quickChats'] {
+    return [t('救驾！！！', 'Save him!!'), t('谁往那边猛抬轿?!', 'Who tilted?!'), t('别贪金元宝！', 'Skip the gold!'), t('皇上飞上天了哈哈', 'He flew! LOL')];
+  },
   createInitialState,
   applyInput,
   setHold,

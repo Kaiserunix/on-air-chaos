@@ -1,4 +1,4 @@
-/* 《事故直播中！》 ON AIR! — slate studio, warm paper and matte controls */
+/* ON AIR! — slate studio, warm paper and matte controls */
 
 :root {
   --font-display: "Hiragino Kaku Gothic ProN", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
@@ -199,7 +199,7 @@ button:disabled { cursor: wait; opacity: .6; }
   height: var(--bar);
   padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0,1fr) 3.5rem minmax(0,1fr);
   align-items: center;
   gap: 8px;
   color: var(--cream);
@@ -256,14 +256,41 @@ button:disabled { cursor: wait; opacity: .6; }
 .show-dots i.current { background: var(--amber-gold); border-color: transparent; }
 .hud-act-title { color: #ccd0d7; }
 .show-clock {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%,-50%);
+  justify-self: center;
   font: 900 22px/1 var(--font-mono);
   color: var(--cream);
 }
 .show-clock.is-urgent { color: #ffa194; }
+.hud-tools { display: flex; align-items: center; justify-self: end; gap: inherit; }
+.broadcast-console [data-action="toggle-lang"] {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 42px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #747e8d;
+  border-radius: 999px;
+  background: var(--studio-control);
+  color: var(--cream);
+  font: 800 12px/1 var(--font-display);
+  white-space: nowrap;
+}
+.lobby-links [data-action="toggle-lang"] {
+  margin-left: 4px;
+  border-color: var(--paper-edge);
+  background: #ebe7df;
+  color: var(--ink);
+}
+.broadcast-console [data-action="toggle-lang"]:hover {
+  text-decoration: none;
+  border-color: var(--amber-gold);
+  background: var(--cream);
+  color: var(--ink);
+}
+.broadcast-console [data-action="toggle-lang"]:active { transform: translateY(1px); }
+.rank-sheet [data-action="toggle-lang"], .guide-sheet [data-action="toggle-lang"] { margin-left: auto; margin-right: 8px; }
+.guide-sheet .guide-close { margin-left: 0; }
 .room-btn, .gear-btn, .chat-trigger {
   display: grid;
   place-items: center;
@@ -274,7 +301,7 @@ button:disabled { cursor: wait; opacity: .6; }
   background: var(--studio-control);
   color: var(--cream);
 }
-.room-btn { font: 800 12px/1 var(--font-mono); color: #a4dacf; }
+.room-btn { display: block; font: 800 12px/1 var(--font-mono); color: #a4dacf; }
 .room-btn.is-copied { background: #a4dacf; color: var(--ink); }
 .gear-btn { width: 34px; padding: 0; font-size: 18px; }
 .room-btn:hover, .gear-btn:hover, .chat-trigger:hover,
@@ -1479,6 +1506,9 @@ button:disabled { cursor: wait; opacity: .6; }
 /* Toast Notification */
 .console-toast {
   position: absolute;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  text-align: center;
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%) translateY(14px);
@@ -2420,9 +2450,83 @@ button:disabled { cursor: wait; opacity: .6; }
   .result-header { padding-block: 4px; }
 }
 
+/* Keep the clock centered independently of localized controls and room codes. */
+:lang(en) #show-title { column-gap: .18em; }
+:lang(en) .lobby-card p { font-size: min(17px, 4.4cqi); letter-spacing: 0; }
+:lang(en) .rule-headline { font-size: min(7cqi, 6.8dvh, 44px); }
+:lang(en) .rule-card[data-act="2"] .rule-headline { font-size: min(6.1cqi, 6dvh, 38px); }
+:lang(en) .rule-print .rule-keys { font-size: min(5.5cqi, 3.6dvh, 24px); }
+:lang(en) .rule-tags { font-size: min(4.2cqi, 3dvh, 18px); }
+:lang(en) .rule-keys kbd { padding-inline: .62em; }
+:lang(en) .danmaku-bar { width: min(314px, 92vw); }
+:lang(en) .arcade-cap { container-type: inline-size; gap: 4px; }
+:lang(en) .arcade-hold, :lang(en) .arcade-verb { font-size: min(16px, 10cqi); }
+:lang(en) .arcade-glyph { font-size: min(30px, 19cqi); }
+:lang(en) .arcade-key-hint { padding-inline: 4px; font-size: 10px; }
+:lang(en) .arcade-guide {
+  font: 800 min(13px, 3.2vw)/1.2 Arial, sans-serif;
+  max-width: 100%;
+}
+:lang(en) .arcade-guide span { padding-inline: 6px; }
+:lang(en) .plaque-sub { letter-spacing: 0; }
+:lang(en) .polaroid-caption { font-family: var(--font-display); font-size: 12px; }
+.result-secondary-actions .result-invite-btn { white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 166px) {
+  :lang(en) .arcade-key-hint { display: none; }
+}
+@container (max-width: 425px) {
+  .lobby-links { gap: .12em; margin-inline: -5px; }
+  .lobby-links button { font-size: min(14px, 4.25cqi); padding-inline: 1.35cqi; }
+  .lobby-links [data-action="toggle-lang"] { min-width: 37px; padding-inline: 6px; }
+  :lang(en) .lobby-actions { gap: 2.5cqi; }
+  :lang(en) .start-show { padding-inline: 5px; font-size: min(22px, 6.6cqi); }
+  :lang(en) .friend-room { padding-inline: 2.8cqi; font-size: min(15px, 4.7cqi); }
+}
+@media (max-width: 780px) {
+  .main-crt-hud { grid-template-columns: minmax(0,1fr) 44px minmax(0,1fr); }
+  .hud-left-cluster {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    justify-content: start;
+    line-height: 1;
+    gap: 2px 5px;
+  }
+  .hud-left-cluster .hud-live-tag { padding: 2px 4px; }
+  .hud-act-title { display: block; grid-column: 1 / -1; font-size: min(11px, 2.8vw); }
+  .guide-tip { display: none; }
+}
+@media (max-width: 600px) {
+  .broadcast-console { --bar: 38px; }
+  .main-crt-hud [data-action="toggle-lang"] { min-width: 36px; padding-inline: 5px; font-size: 11px; }
+  .room-btn { padding-inline: 5px; font-size: 10px; }
+  .room-btn.long-code span { display: none; }
+  .pop-header { gap: 4px; }
+  .pop-tabs { gap: 2px; }
+  .pop-tab { padding-inline: 5px; font-size: min(13px, 3.3vw); }
+  .guide-sheet h2 { font-size: min(20px, 4.8vw); }
+  .guide-sheet [data-action="toggle-lang"] { margin-right: 0; }
+  :lang(en) .guide-act h3 { font-size: min(16px, 3.85vw); }
+  :lang(en) .guide-act p { line-height: 1.36; }
+  :lang(en) .polaroid-caption { font-size: 11px; }
+  .result-header-left { width: 100%; }
+  .result-header-left [data-action="toggle-lang"] { margin-left: auto; }
+  .result-secondary-actions .result-alt-btn { padding-inline: 3px; font-size: min(12px, 2.95vw); }
+}
+@media (max-width: 379px) {
+  .room-btn span { display: none; }
+  .main-crt-hud { gap: 3px; padding-inline: 4px; }
+  .hud-tools { gap: 3px; }
+  .rank-sheet h2 { font-size: 17px; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .hud-act-title { display: none; }
+  .main-crt-hud [data-action="toggle-lang"] { height: 24px; }
+  :lang(en) .start-show { font-size: min(17px, 4.7cqi); }
+}
+
 /* The director owns the preview loop. No interactive layers survive a cut. */
 .is-preview { pointer-events: none; }
-.is-preview :is(.lobby-card,.rule-card,.guide-dialog,.main-crt-hud,.studio-popover,.quick-chat,.arcade-guide,
+.is-preview :is([data-action="toggle-lang"],.lobby-card,.rule-card,.guide-dialog,.main-crt-hud,.studio-popover,.quick-chat,.arcade-guide,
   .result-overlay,.rank-dialog,.arcade-key-hint,.console-toast) { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) {

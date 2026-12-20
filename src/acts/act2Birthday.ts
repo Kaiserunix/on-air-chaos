@@ -10,6 +10,7 @@ import type {
   ActContext, ActHudInfo, ActModule, ActionDir, AssetBundle, HoldDir,
   SeatHolds, SeatId, SeatMeta,
 } from '../engine/types';
+import { getLang, t } from '../engine/i18n';
 import { drawBackdropVeil, drawPlayerLocator, playerLocator } from './act1Puffer';
 
 type Four = [number, number, number, number];
@@ -24,12 +25,41 @@ const ROUND_MS = 5000;
 const BLOW_MS = ROUND_MS - 800;
 const CUT_MS = 550;
 const LAUNCH_MS = 280;
-const WARNING = '✋ 假发要飞！按 − 收气！';
-const LOOSE = '发胶化了! 假发超松!';
+const wigWarning = () => t('✋ 假发要飞！按 − 收气！', 'WIG LIFTING! HOLD −!');
 const STAMPS = {
-  none: '', weak: '气不够啊!', safe: '吹灭啦! SAFE!', perfect: '完美吹灭! NICE!',
-  wig_gone: '假发飞了! WIG GONE!',
+  none: '',
+  get weak() { return t('气不够啊!', 'TOO WEAK!'); },
+  get safe() { return t('吹灭啦! SAFE!', 'CANDLES OUT!'); },
+  get perfect() { return t('完美吹灭! NICE!', 'PERFECT BLOW!'); },
+  get wig_gone() { return t('假发飞了! WIG GONE!', 'WIG GONE!!'); },
 };
+
+function roundBanner(index: number, isSuper: boolean): string {
+  if (isSuper) return t('×2 超级生日大蛋糕!', '×2 SUPER CAKE FINALE!');
+  if (index % 3 === 1) return t('发胶化了! 假发超松!', 'Melted Gel! Loose Wig!');
+  if (index % 3 === 2) return t('蜡烛加倍！一起使劲!', 'More Candles! Blow!');
+  return t('吹灭蜡烛！', 'Blow Out Candles!');
+}
+
+// Keep local seat references off the wire. The director renames bots in place on a toggle.
+const liveSeats = new WeakMap<Act2State, SeatMeta[]>();
+
+function birthdayCaption(s: Act2State, seats = liveSeats.get(s)): string {
+  if (s.lastOutcome === 'wig_gone') {
+    if (s.culpritSeats.length === 4) return t('全员猛吹！爷爷的假发上天啦！', 'All four blew the wig sky-high!');
+    let names = '';
+    for (let i = 0; i < s.culpritSeats.length; i++) {
+      if (i) names += t('、', ' & ');
+      names += seats?.[s.culpritSeats[i]]?.name || s.culpritNames?.[i] || t('嘉宾', 'Guest');
+    }
+    return (names || t('嘉宾', 'Guest')) + t(' 吹太猛，假发飞了！', ' blew the wig off!');
+  }
+  if (s.lastOutcome === 'weak') return t('火苗又冒出来了，再加把劲！', 'Still lit! Blow harder!');
+  if (s.rescueMask) return t('极限收气！保住了爷爷的假发！', 'Just in time! Wig saved!');
+  return s.lastOutcome === 'perfect' ? t('神仙默契！蜡烛全灭，假发还在！', 'Perfect sync! Candles out, wig on!')
+    : t('吹灭啦！爷爷笑开了花！', 'Candles out! Grandpa grins!');
+}
+
 const INTRO_BAND = [1.35, 2.65] as const;
 const MEDLEY = [INTRO_BAND, [1.20, 2.10], [1.65, 2.50], [1.55, 2.35]] as const;
 const SINGLE = [
@@ -67,6 +97,7 @@ export interface Act2State {
   lastCaption: string;
   lastScoreDeltas: Four;
   culpritSeats: SeatId[];
+  culpritNames?: string[];
   revealElapsedMs: number;
   finished: boolean;
 }
@@ -95,11 +126,11 @@ function roundState(seed: number, single: boolean, index: number): Act2State {
     seed, isSingleActMode: single, roundIndex: index, totalRounds: table.length,
     roundElapsedMs: 0, roundDurationMs: ROUND_MS, elapsedMs: index * ROUND_MS,
     phase: 'adjust', minWind, maxWind, isSuper,
-    bannerZh: isSuper ? '×2 超级大蛋糕!' : index % 3 === 1 ? LOOSE : '',
+    bannerZh: roundBanner(index, isSuper),
     holds: [0, 0, 0, 0], lungPowers: zeros(), lastInputMs: [-1000, -1000, -1000, -1000],
     botNextMs, peakWind: 0, overBlowAccumMs: 0, rescueMask: 0, warned: false,
     wigLaunched: false, wigFlightT: 0, wigLaunchDir: 1, lastOutcome: 'none',
-    lastStampText: '', lastCaption: '', lastScoreDeltas: zeros(), culpritSeats: [],
+    lastStampText: '', lastCaption: '', lastScoreDeltas: zeros(), culpritSeats: [], culpritNames: undefined,
     revealElapsedMs: 0, finished: false,
   };
 }
@@ -213,11 +244,11 @@ function evaluateRound(s: Act2State, ctx: ActContext): void {
     if (p[id] >= 0.9) ctx.addScore(id, 0, 'bigCount');
     if (!weak && !gone && (s.rescueMask & (1 << id))) ctx.addScore(id, 0, 'rescueCount');
   }
-  const names = s.culpritSeats.map(id => ctx.seats[id]?.name ?? '嘉宾').join('、');
-  s.lastCaption = gone ? (s.culpritSeats.length === 4 ? '全员猛吹！爷爷的假发上天啦！' : names + ' 吹太猛，假发飞了！')
-    : weak ? '火苗又冒出来了，再加把劲！'
-    : s.rescueMask ? '极限收气！保住了爷爷的假发！'
-    : perfect ? '神仙默契！蜡烛全灭，假发还在！' : '吹灭啦！爷爷笑开了花！';
+  if (gone) {
+    liveSeats.set(s, ctx.seats);
+    s.culpritNames = s.culpritSeats.map(id => ctx.seats[id]?.name || `P${id + 1}`);
+  }
+  s.lastCaption = birthdayCaption(s);
   ctx.emitSfx({ type: gone ? 'wig' : weak ? 'deflate' : perfect ? 'perfect' : 'blow', intensity: gone ? 1 : 0.85 });
 
   // Photograph the airborne silhouette, never the zero-time frame on the scalp.
@@ -307,15 +338,15 @@ function getHud(s: Act2State, _mySeatId?: SeatId): ActHudInfo {
   const ratio = total / s.maxWind;
   const danger = ratio >= 0.84 || total > s.maxWind || s.overBlowAccumMs > 0;
   const weak = total < s.minWind;
-  const label = ratio > 1 ? '假发危险' : total >= s.minWind ? '安全灭烛' : '弱';
+  const label = ratio > 1 ? t('假发危险', 'WIG DANGER') : total >= s.minWind ? t('安全灭烛', 'SAFE ZONE') : t('弱', 'WEAK');
   const revealing = s.phase === 'reveal';
   return {
     suggestedDir: revealing ? 0 : danger ? -1 : weak ? 1 : 0,
-    guideHint: revealing ? undefined : danger ? '假发要飞！按 − 收气' : weak ? '长按 + 吹灭蜡烛' : '稳住！马上灭了',
+    guideHint: revealing ? undefined : danger ? t('假发要飞！按 − 收气', 'Wig Lifting! Tap −!') : weak ? t('长按 + 吹灭蜡烛', 'Hold + to Blow Candles') : t('稳住！马上灭了', 'Hold Steady! Almost!'),
     meterRatio: meterPosition(ratio), meterLabel: label, danger,
     rescueOnly: s.phase === 'rescue' && danger,
-    countdownText: revealing ? s.lastStampText : ((BLOW_MS - s.roundElapsedMs) / 1000).toFixed(1) + 's',
-    statusText: revealing ? s.lastCaption : danger ? WARNING : s.bannerZh || label,
+    countdownText: revealing ? STAMPS[s.lastOutcome] : ((BLOW_MS - s.roundElapsedMs) / 1000).toFixed(1) + 's',
+    statusText: revealing ? birthdayCaption(s) : danger ? wigWarning() : roundBanner(s.roundIndex, s.isSuper),
   };
 }
 
@@ -367,7 +398,7 @@ function liftDegrees(ratio: number, time: number) {
 function visualCache() {
   return {
     round: -1, seed: -1, powers: zeros(), gustPhases: zeros(), strands: [] as Strand[], revealStep: 0, reveal: false,
-    ribbon: { width: 0, height: 0, canvas: null as HTMLCanvasElement | null },
+    ribbon: { width: 0, height: 0, lang: getLang(), canvas: null as HTMLCanvasElement | null },
   };
 }
 const caches = { main: visualCache(), mini: visualCache(), snapshot: visualCache() };
@@ -1194,7 +1225,8 @@ function drawRibbonBanner(c: Canvas, f: Frame) {
   if (!ribbon.canvas && typeof document !== 'undefined') ribbon.canvas = document.createElement('canvas');
   const tile = ribbon.canvas;
   if (!tile) return paintRibbonLetters(c, x, y, bannerW, ribbonH);
-  if (ribbon.width !== dw || ribbon.height !== rh) {
+  const lang = getLang();
+  if (ribbon.width !== dw || ribbon.height !== rh || ribbon.lang !== lang) {
     const ink = tile.getContext('2d');
     if (!ink) return paintRibbonLetters(c, x, y, bannerW, ribbonH);
     tile.width = Math.ceil(dw * 0.32) * 2;
@@ -1203,12 +1235,14 @@ function drawRibbonBanner(c: Canvas, f: Frame) {
     paintRibbonLetters(ink, tile.width / 4, rh / 2, dw, rh);
     ribbon.width = dw;
     ribbon.height = rh;
+    ribbon.lang = lang;
   }
   c.drawImage(tile, x - tile.width / 4, y - rh / 2, tile.width / 2, rh);
 }
 
 function paintRibbonLetters(c: Canvas, cx: number, cy: number, dw: number, rh: number) {
-  const title = '爷爷80大寿SP!!';
+  const title = t('爷爷80大寿SP!!', "GRANDPA'S 80TH SP!!");
+  const english = getLang() === 'en';
   const size = Math.min(dw * 0.037, rh * 0.448);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
@@ -1228,7 +1262,8 @@ function paintRibbonLetters(c: Canvas, cx: number, cy: number, dw: number, rh: n
     c.strokeStyle = '#fff2ac';
     c.lineWidth = size * 0.15;
     c.strokeText(title[i], 0, size * 0.044);
-    c.strokeStyle = c.fillStyle = i < 2 || i === 4 || i === 5 ? '#201626' : '#bb0e29';
+    const dark = english ? i < 9 || i >= 15 : i < 2 || i === 4 || i === 5;
+    c.strokeStyle = c.fillStyle = dark ? '#201626' : '#bb0e29';
     c.lineWidth = size * 0.037;
     c.strokeText(title[i], 0, 0);
     c.fillText(title[i], 0, 0);
@@ -1501,7 +1536,7 @@ function drawFlanks(c: Canvas, f: Frame, seats: SeatMeta[], me: SeatId, assets: 
     c.fillStyle = mine ? '#20172c' : '#fff8ea';
     const scoreW = Math.min(width * 0.37, c.measureText(score).width);
     const pad = height * 0.21;
-    c.fillText(symbol + ' ' + (seat?.name || '嘉宾'), -width / 2 + pad, height * 0.365,
+    c.fillText(symbol + ' ' + (seat?.name || t('嘉宾', 'Guest')), -width / 2 + pad, height * 0.365,
       width - scoreW - pad * 2.5);
     c.fillStyle = mine ? '#a52218' : color;
     c.textAlign = 'right';
@@ -1515,7 +1550,7 @@ function drawFlanks(c: Canvas, f: Frame, seats: SeatMeta[], me: SeatId, assets: 
 }
 
 function drawApron(c: Canvas, f: Frame) {
-  const { w, h, cx, tableY, s, t, ratio } = f;
+  const { w, h, cx, tableY, s, ratio } = f;
   const apron = h - tableY;
   const width = Math.min(w * 0.89, h * 1.49);
   const line = Math.max(1, apron * 0.034);
@@ -1545,10 +1580,10 @@ function drawApron(c: Canvas, f: Frame) {
   c.fillStyle = '#fff4c6';
   c.fillText(clock, left + line * 1.7 + pillW / 2, apron * 0.285, pillW * 0.94);
   const warning = !f.reveal && sum(s.lungPowers) >= s.maxWind * 0.85;
-  const callout = f.reveal ? '' : warning ? WARNING : s.bannerZh;
+  const callout = f.reveal ? '' : warning ? wigWarning() : roundBanner(s.roundIndex, s.isSuper);
   if (callout) {
     const x = width * 0.139;
-    if (warning && sin(t * 14) > 0) {
+    if (warning && sin(f.t * 14) > 0) {
       panel(c, x - width * 0.274, apron * 0.104, width * 0.548, apron * 0.35, line, '#b61825');
     }
     c.fillStyle = warning ? '#fff5d0' : '#ffdc64';
@@ -1556,7 +1591,7 @@ function drawApron(c: Canvas, f: Frame) {
   }
   const l = left + 2 * line, span = width - line * 4;
   const marks = [0, meterPosition(s.minWind / s.maxWind), meterPosition(1), 1];
-  const labels = ['🕯️ 弱', '✓ 安全灭烛', '💨 假发危险'];
+  const labels = [t('🕯️ 弱', '🕯️ WEAK'), t('✓ 安全灭烛', '✓ SAFE ZONE'), t('💨 假发危险', '💨 WIG DANGER')];
   const fills = ['#41587f', '#018857', '#b71b36'];
   const glints = ['#aaceff', '#7dffc5', '#ff927c'];
   const pos = meterPosition(ratio);
@@ -1571,7 +1606,7 @@ function drawApron(c: Canvas, f: Frame) {
   // Position is continuous, but the bounce is purely vertical so it cannot
   // point to the wrong zone at the two thresholds.
   const px = l + pos * span;
-  const y = apron * (0.535 - 0.018 * sin(t * 14));
+  const y = apron * (0.535 - 0.018 * sin(f.t * 14));
   c.fillStyle = '#ffe44f';
   c.beginPath();
   c.moveTo(px, y + line * 2.1);
@@ -1618,7 +1653,7 @@ function stamp(c: Canvas, f: Frame) {
   if (!s.lastStampText || (!frozen && age < 0.105)) return;
   const color = f.success ? '#97500d' : '#c1111f';
   const gold = f.success ? '#ffda56' : '#fff1d4';
-  const text = s.lastStampText.split(' ');
+  const text = STAMPS[s.lastOutcome].split(' ');
   const multi = text.length > 1;
   const dt = age - 0.105;
   const slam = frozen ? 1 : 1 + Math.exp(-17 * dt) * (0.9 * cos(dt * 33));
@@ -1697,16 +1732,19 @@ export const act2Birthday: ActModule<Act2State> & {
 } = {
   id: 2,
   camLabel: 'STUDIO CAM 2',
-  titleZh: '吹蜡烛，别吹爷爷！',
+  get titleZh() { return t('吹蜡烛，别吹爷爷！', 'Candles Out, Wig On!'); },
   titleEn: 'Candles Out, Wig On!',
-  verbCardZh: '按住猛吹，假发一抖就收气！',
+  get verbCardZh() { return t('按住猛吹，假发一抖就收气！', 'Hold to blow. Ease off when the wig lifts!'); },
   verbCardEn: 'Hold to blow. Ease off when the wig lifts!',
-  minusLabel: '收气 −',
-  plusLabel: '猛吹 +',
-  quickChats: ['爷爷的假发！！', '快收气啊！！', '谁在猛吹？！', '吹不动了加油！'],
+  get minusLabel() { return t('收气 −', 'EASE OFF −'); },
+  get plusLabel() { return t('猛吹 +', 'BLOW +'); },
+  get quickChats(): ActModule['quickChats'] {
+    return [t('爷爷的假发！！', 'His wig!!'), t('快收气啊！！', 'Ease off!!'), t('谁在猛吹？！', 'Who blew?!'), t('吹不动了加油！', 'Blow harder!')];
+  },
   createInitialState: (seed, isSingleActMode) => syncable(roundState(seed, isSingleActMode, 0)),
   setHold, applyInput, tickHost, botDecide, getHud, getHudInfo: getHud, serialize, deserialize,
   render(c, w, h, state, seats, mySeatId, dtMs, elapsedMs, assets, quality) {
+    if (quality === 'main' && state.wigLaunched && liveSeats.get(state) !== seats) liveSeats.set(state, seats);
     renderScene(c, w, h, state, seats, mySeatId, dtMs, elapsedMs, assets, quality, false);
   },
   renderSnapshot(c, w, h, snap, assets) {
@@ -1715,6 +1753,9 @@ export const act2Birthday: ActModule<Act2State> & {
     if (s.lastOutcome === 'none') s.lastOutcome = snap.outcome === 'fail' ? 'wig_gone' : snap.outcome;
     s.wigLaunched = s.lastOutcome === 'wig_gone';
     s.lastStampText = STAMPS[s.lastOutcome];
+    if (s.lastCaption && snap.stampText !== 'ON AIR!' && !Object.isFrozen(snap)) {
+      snap.caption = birthdayCaption(s, snap.seatsCopy);
+    }
     renderScene(c, w, h, s, snap.seatsCopy, 0, 0, s.elapsedMs, assets, 'main', true);
   },
 };

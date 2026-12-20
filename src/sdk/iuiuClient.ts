@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+import { t } from '../engine/i18n';
+
 import {
   createGameClient,
   type AuthSession,
@@ -122,20 +124,35 @@ type LocalChannelMsg =
   | { type: 'avatar'; playerId: string; avatar: Partial<AvatarStyle> }
   | { type: 'replay'; playerId: string; mode?: GameMode };
 
-const BOT_NAMES = ['手抖小王', '强迫症阿珍', '抢镜老张', '淡定阿强'] as const;
+function botNames() {
+  return [t('手抖小王', 'Mochi'), t('强迫症阿珍', 'Yumi'), t('抢镜老张', 'Kenji'), t('淡定阿强', 'Chill Joe')];
+}
 const BOT_PERSONAS: Array<'greedy' | 'honest' | 'copycat'> = ['greedy', 'honest', 'copycat'];
 const BOT_HATS: Array<AvatarStyle['hatId']> = ['party', 'headband', 'crown', 'grad'];
 const BOT_GLASSES: Array<AvatarStyle['glassesId']> = ['round', 'shades', 'spiral', 'none'];
 const BOT_BADGES: Array<AvatarStyle['badgeId']> = ['heart', 'diamond', 'club', 'star'];
 
-const SEEDED_LEADERBOARD: LeaderboardRow[] = [
-  { rank: 1, name: '导播老王', score: 620 },
-  { rank: 2, name: '假发守护神', score: 540 },
-  { rank: 3, name: '河豚影帝', score: 485 },
-  { rank: 4, name: '御前金牌轿夫', score: 430 },
-  { rank: 5, name: '深夜字幕君', score: 375 },
-  { rank: 6, name: '抢镜狂魔阿珍', score: 320 },
-];
+const SEEDS = [
+  ['导播老王', 'Director Bob', 620],
+  ['假发守护神', 'Wig Guardian', 540],
+  ['河豚影帝', 'Puffer King', 485],
+  ['御前金牌轿夫', 'Royal Lifter', 430],
+  ['深夜字幕君', 'Caption Kid', 375],
+  ['抢镜狂魔阿珍', 'Scene Stealer', 320],
+] as const;
+
+// Saved and remote rows may have been created in either language.
+export function localizedGuest(name: string): string {
+  const match = /^(?:嘉宾|Guest)\s*(#?\d+|P\d+)?$/i.exec(name);
+  if (!match) return name;
+  const suffix = match[1] ?? '';
+  return t('嘉宾' + suffix, suffix ? 'Guest ' + suffix : 'Guest');
+}
+
+export function leaderboardName(name: string): string {
+  const seed = SEEDS.find(([zh, en]) => name === zh || name === en);
+  return seed ? t(seed[0], seed[1]) : localizedGuest(name);
+}
 
 const DEFAULT_AVATAR: AvatarStyle = {
   colorIndex: 0,
@@ -229,7 +246,9 @@ export class IuiuBridge {
   private cloudSaveVersion: number | undefined = undefined;
   private activeRunToken: string | undefined = undefined;
   private runGeneration = 0;
-  private localLeaderboard: LeaderboardRow[] = [...SEEDED_LEADERBOARD];
+  private localLeaderboard: LeaderboardRow[] = SEEDS.map(([zh, en, score], i) => ({
+    rank: i + 1, name: t(zh, en), score,
+  }));
   private destroyed = false;
 
   constructor(handlers: IuiuBridgeHandlers) {
@@ -253,10 +272,11 @@ export class IuiuBridge {
     if (savedName) {
       this.myName = savedName;
     } else if (this.slot) {
-      this.myName = `嘉宾${this.slot.toUpperCase()}`;
+      const slot = this.slot.toUpperCase();
+      this.myName = t('嘉宾' + slot, 'Guest ' + slot);
     } else {
       const num = Math.floor(10 + Math.random() * 89);
-      this.myName = `嘉宾#${num}`;
+      this.myName = t('嘉宾#' + num, 'Guest #' + num);
       safeSet('player_name', this.myName, this.storageNamespace);
     }
 
@@ -289,7 +309,7 @@ export class IuiuBridge {
   }
 
   public getMyName(): string {
-    return this.myName;
+    return localizedGuest(this.myName);
   }
 
   public getMyAvatar(): AvatarStyle {
@@ -484,7 +504,7 @@ export class IuiuBridge {
       aiFill,
       tickMs: 100,
       createBot: ({ index }) => ({
-        displayName: BOT_NAMES[index % BOT_NAMES.length],
+        displayName: botNames()[index % 4],
         avatarStyle: 'bot',
         meta: { persona: BOT_PERSONAS[index % BOT_PERSONAS.length] },
         avatarData: {
@@ -516,7 +536,7 @@ export class IuiuBridge {
             : undefined;
         return {
           playerId: p.playerId,
-          name: p.displayName || (p.isBot ? 'AI嘉宾' : '嘉宾'),
+          name: p.displayName || (p.isBot ? t('AI嘉宾', 'AI Guest') : t('嘉宾', 'Guest')),
           isBot: Boolean(p.isBot),
           botPersona,
           avatar: avatarData,
@@ -583,7 +603,7 @@ export class IuiuBridge {
           this.handlers.onRemoteChat({
             id: payload.id || `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             playerId: fromPlayerId,
-            authorName: payload.authorName || '嘉宾',
+            authorName: payload.authorName || t('嘉宾', 'Guest'),
             text: payload.text.slice(0, 48),
             createdAt: payload.createdAt || Date.now(),
           });
@@ -1120,7 +1140,7 @@ export class IuiuBridge {
       if (top && Array.isArray(top.entries) && top.entries.length > 0) {
         const rows: LeaderboardRow[] = top.entries.map((entry, idx) => ({
           rank: entry.rank || idx + 1,
-          name: entry.displayName || '嘉宾',
+          name: entry.displayName || t('嘉宾', 'Guest'),
           score: entry.score,
           isMe: Boolean(entry.isCurrentPlayer || entry.playerId === this.myPlayerId),
         }));
@@ -1151,6 +1171,7 @@ export class IuiuBridge {
   private formatLeaderboard(rows: LeaderboardRow[]): LeaderboardRow[] {
     return rows.slice(0, 10).map((r, i) => ({
       ...r,
+      name: leaderboardName(r.name),
       rank: i + 1,
     }));
   }

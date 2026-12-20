@@ -9,6 +9,7 @@ import type {
   SeatId,
   SeatMeta,
 } from '../engine/types';
+import { getLang, t } from '../engine/i18n';
 
 export type PufferSize = 1 | 2 | 3;
 export type ShotPhase = 'adjust' | 'rescue' | 'reveal';
@@ -83,6 +84,7 @@ interface Act1SnapshotCopy {
   squishedSeats: [boolean, boolean, boolean, boolean];
   stampText: string;
   captionText: string;
+  anyRescued: boolean;
   isFinalShot: boolean;
   eventType: MidEventType;
   eventTriggered: boolean;
@@ -105,10 +107,10 @@ const SIZE_SCALES: Record<PufferSize, number> = {
 
 const EVENT_LABELS: Record<MidEventType, string> = {
   none: '',
-  spotlight: '⭐ 黄金C位聚光灯 ×2!',
-  ac_sneeze: '💨 空调冷风！忍住别打喷嚏!',
-  principal: '🐙 章鱼校长硬挤入镜!',
-  zoom_crop: '📷 摄影师突然推大特写!',
+  get spotlight() { return t('⭐ 黄金C位聚光灯 ×2!', '⭐ SPOTLIGHT ×2!'); },
+  get ac_sneeze() { return t('💨 空调冷风！忍住别打喷嚏!', '💨 AC CHILL! SNEEZE!'); },
+  get principal() { return t('🐙 章鱼校长硬挤入镜!', '🐙 PRINCIPAL PHOTOBOMB!'); },
+  get zoom_crop() { return t('📷 摄影师突然推大特写!', '📷 SUDDEN ZOOM CROP!'); },
 };
 
 function shot(baseCapacity: number, durationMs: number, event: MidEventType, isFinal = false): ShotSpec {
@@ -265,6 +267,34 @@ function tickPhotoEvent(state: Act1State, dt: number, ctx: ActContext): void {
   }
 }
 
+function photoStamp(s: Act1State): string {
+  if (s.outcome === 'fail') return sumSizes(s.sizes) === 12 ? t('本届无人毕业!', 'TOTAL WIPEOUT!') : t('失敗! FAIL!', 'BUSTED! FAIL!');
+  if (s.outcome === 'perfect') return t('完美毕业照! PERFECT!', 'PERFECT SHOT!');
+  if (s.outcome !== 'safe') return '';
+  if (sumSizes(s.sizes) === 4) return t('拍了个寂寞!', 'TOO TINY!');
+  return s.isFinalShot ? t('稳妥毕业! ×2', 'GRADUATED! ×2') : t('安全过关! OK!', 'ALL CLEAR!');
+}
+
+function photoCaption(s: Act1State, seats: SeatMeta[], rescued: boolean): string {
+  if (s.outcome === 'fail') {
+    if (sumSizes(s.sizes) === 12) return t('四条大河豚把镜头挤碎了！', 'Four puffers broke the lens!');
+    const names: string[] = [];
+    for (let i = 0; i < 4 && names.length < 2; i++) {
+      if (s.squishedSeats[i]) names.push(seats[i]?.name || `P${i + 1}`);
+    }
+    if (!names.length) return photoStamp(s);
+    return names.length > 1
+      ? names.join(' & ') + t(' 同时糊在玻璃上！', ' hit the glass together!')
+      : names[0] + t(' 太贪心，直接贴脸糊玻璃！', ' got greedy & squished!');
+  }
+  if (s.outcome === 'perfect') return rescued
+    ? t('压哨救场，一条鱼都不少！', 'Last-second save! All four fit!')
+    : t('严丝合缝！黄金比例毕业照！', 'Picture-perfect fit!');
+  if (sumSizes(s.sizes) === 4) return t('全班缩成米粒，相框空得直回音！', 'Four tiny dots in an empty frame!');
+  return rescued ? t('惊险呼气保住整张毕业照！', 'One last puff out saved the shot!')
+    : t('全员端庄上镜，和平毕业！', 'All four made the class photo!');
+}
+
 function resolveShot(state: Act1State, ctx: ActContext): void {
   state.phase = 'reveal';
   state.shutterCount += 1;
@@ -286,7 +316,7 @@ function resolveShot(state: Act1State, ctx: ActContext): void {
 
   if (total > state.capacity) {
     state.outcome = 'fail';
-    const squishedNames: string[] = [];
+    let squishCount = 0;
 
     for (let i = 0; i < 4; i++) {
       const seatId = i as SeatId;
@@ -295,8 +325,7 @@ function resolveShot(state: Act1State, ctx: ActContext): void {
         scores[i] = 0;
         squished[i] = true;
         ctx.addScore(seatId, 0, 'failCount');
-        const seatObj = ctx.seats[i];
-        squishedNames.push(seatObj ? seatObj.name : `P${i + 1}`);
+        squishCount++;
       } else {
         const pts = 10 * multiplier(seatId);
         scores[i] = pts;
@@ -308,19 +337,11 @@ function resolveShot(state: Act1State, ctx: ActContext): void {
       }
     }
 
-    const squishCount = squishedNames.length;
     const overload = total - state.capacity;
 
     if (allMax) {
-      state.stampText = '本届无人毕业!';
-      state.captionText = '四条大河豚把镜头挤碎了！';
       dramaScore = 110 + overload * 5 + (state.isFinalShot ? 15 : 0);
     } else {
-      state.stampText = '失敗! FAIL!';
-      state.captionText =
-        squishCount >= 2
-          ? `${squishedNames.slice(0, 2).join(' & ')} 同时糊在玻璃上！`
-          : `${squishedNames[0]} 太贪心，直接贴脸糊玻璃！`;
       dramaScore = (squishCount >= 2 ? 84 : 68) + squishCount * 4 + overload * 4 + (state.isFinalShot ? 12 : 0);
     }
 
@@ -345,8 +366,6 @@ function resolveShot(state: Act1State, ctx: ActContext): void {
       }
     }
 
-    state.stampText = '完美毕业照! PERFECT!';
-    state.captionText = anyRescued ? '压哨救场，一条鱼都不少！' : '严丝合缝！黄金比例毕业照！';
     dramaScore = (anyRescued ? 64 : 48) + (state.isFinalShot ? 14 : 0);
 
     ctx.emitSfx({ type: 'perfect', intensity: state.isFinalShot ? 1 : 0.85 });
@@ -368,18 +387,16 @@ function resolveShot(state: Act1State, ctx: ActContext): void {
     }
 
     if (allMin) {
-      state.stampText = '拍了个寂寞!';
-      state.captionText = '全班缩成米粒，相框空得直回音！';
       dramaScore = 62 + (state.isFinalShot ? 10 : 0);
     } else {
-      state.stampText = state.isFinalShot ? '稳妥毕业! ×2' : '安全过关! OK!';
-      state.captionText = anyRescued ? '惊险呼气保住整张毕业照！' : '全员端庄上镜，和平毕业！';
       dramaScore = 24 + (state.isFinalShot ? 8 : 0);
     }
   }
 
   state.shotScores = scores;
   state.squishedSeats = squished;
+  state.stampText = photoStamp(state);
+  state.captionText = photoCaption(state, ctx.seats, anyRescued);
 
   const stateCopy: Act1SnapshotCopy = {
     shotIndex: state.shotIndex,
@@ -392,6 +409,7 @@ function resolveShot(state: Act1State, ctx: ActContext): void {
     squishedSeats: [squished[0], squished[1], squished[2], squished[3]],
     stampText: state.stampText,
     captionText: state.captionText,
+    anyRescued,
     isFinalShot: state.isFinalShot,
     eventType: state.eventType,
     eventTriggered: state.eventTriggered,
@@ -834,7 +852,7 @@ function drawRoundedRectPath(
 }
 
 const topSafeY = 48;
-const SCROLL_TITLE = '河豚大学 · 毕业記念写真';
+const scrollText = () => t('河豚大学 · 毕业記念写真', 'PUFFER UNIV. · CLASS PHOTO');
 
 // Reuse the current silhouette for both translucent bands, then ink its edge.
 function strokeGlow(ctx: CanvasRenderingContext2D, color: string, edge: number, spread: number): void {
@@ -930,15 +948,13 @@ export function drawPlayerLocator(
   ctx.stroke();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '1000 20px "Microsoft YaHei", "PingFang SC", sans-serif';
-  ctx.fillText('你', -17, 15);
-  ctx.font = '1000 16px "Arial Black", sans-serif';
-  ctx.fillText('YOU', 11, 15.5, 35);
+  ctx.font = '1000 19px "Arial Black", "Microsoft YaHei", "PingFang SC", sans-serif';
+  ctx.fillText(t('你YOU', 'YOU'), 0, 15, 60);
   ctx.restore();
 }
 
 const SCROLL_EM = 96;
-let scrollTitle: { canvas: HTMLCanvasElement; advance: number } | undefined;
+const scrollTitles: Partial<Record<ReturnType<typeof getLang>, { canvas: HTMLCanvasElement; advance: number }>> = {};
 
 function drawScrollLetters(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, maxWidth?: number): number {
   ctx.save();
@@ -949,9 +965,10 @@ function drawScrollLetters(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.fillStyle = ctx.strokeStyle = '#281d29';
   ctx.lineWidth = size * 0.032;
   ctx.lineJoin = 'round';
-  const width = maxWidth ?? ctx.measureText(SCROLL_TITLE).width;
-  ctx.strokeText(SCROLL_TITLE, 0, 0, width);
-  ctx.fillText(SCROLL_TITLE, 0, 0, width);
+  const title = scrollText();
+  const width = maxWidth ?? ctx.measureText(title).width;
+  ctx.strokeText(title, 0, 0, width);
+  ctx.fillText(title, 0, 0, width);
   ctx.restore();
   return width;
 }
@@ -960,14 +977,16 @@ function paintScroll(ctx: CanvasRenderingContext2D, x: number, y: number, width:
   const size = Math.min(height, width / 10.8);
   if (size <= 0) return;
   // Rasterize once at print resolution. The zoom gag only scales the finished lettering.
+  const lang = getLang();
+  let scrollTitle = scrollTitles[lang];
   if (!scrollTitle && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
-    canvas.width = (SCROLL_TITLE.length + 1) * SCROLL_EM;
+    canvas.width = (scrollText().length + 1) * SCROLL_EM;
     canvas.height = SCROLL_EM * 1.5;
     const ink = canvas.getContext('2d');
     if (ink) {
       const advance = drawScrollLetters(ink, canvas.width / 2, canvas.height / 2, SCROLL_EM);
-      scrollTitle = { canvas, advance };
+      scrollTitles[lang] = scrollTitle = { canvas, advance };
     }
   }
   if (!scrollTitle) {
@@ -2431,10 +2450,10 @@ function drawInCanvasHud(
   // Top-right shutter countdown / RESCUE alert pill
   const cdLabel =
     state.phase === 'reveal'
-      ? '📸 咔嚓!'
+      ? t('📸 咔嚓!', '📸 SNAP!')
       : state.phase === 'rescue'
-        ? `呼气! ${remainSec.toFixed(1)}s`
-        : `快门 ${remainSec.toFixed(1)}s`;
+        ? `${t('呼气!', 'SHRINK!')} ${remainSec.toFixed(1)}s`
+        : `${t('快门', 'SNAP')} ${remainSec.toFixed(1)}s`;
   const cdW = Math.min(w * 0.235, ctx.measureText(cdLabel).width + 22 * scaleUnit);
   const cdX = w - 12 - cdW;
   const left = playerX - locatorHalfW, right = playerX + locatorHalfW;
@@ -2468,7 +2487,7 @@ function drawInCanvasHud(
   const y = h - barH - Math.max(5, 9 * scaleUnit);
   const color = overloaded ? (Math.sin(timeSec * 20) > 0 ? '#ff2447' : '#ff7871')
     : perfect ? '#ffda32' : '#32eba4';
-  const labelW = Math.min(barW * 0.39, barH * 3.7);
+  const labelW = getLang() === 'en' ? Math.min(barW * 0.48, barH * 5.5) : Math.min(barW * 0.39, barH * 3.7);
   const trackW = barW - labelW - barH * 0.6;
   const trackH = barH * 0.43;
   ctx.fillStyle = '#211520';
@@ -2536,11 +2555,11 @@ function drawInCanvasHud(
 }
 
 function pressureLabel(total: number, capacity: number): string {
-  return total > capacity ? '要爆了!' : total === capacity ? '刚刚好!' : '还能鼓!';
+  return total > capacity ? t('要爆了!', 'ABOUT TO POP!') : total === capacity ? t('刚刚好!', 'PERFECT FIT!') : t('还能鼓!', 'ROOM LEFT!');
 }
 
 function makeDefaultSeats(): SeatMeta[] {
-  const names = ['小黄', '小粉', '小蓝', '小绿'];
+  const names = [t('小黄', 'Sunny'), t('小粉', 'Pinky'), t('小蓝', 'Blue'), t('小绿', 'Mint')];
   return [0, 1, 2, 3].map((idx) => ({
     seatId: idx as SeatId,
     playerId: `seat-${idx}`,
@@ -2669,11 +2688,11 @@ function drawSpotlight(ctx: CanvasRenderingContext2D, w: number, bottom: number,
 }
 
 function drawFishCallout(
-  ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number, star: boolean, local = false
+  ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, time: number, star: boolean, local = false
 ): void {
   ctx.save();
-  ctx.translate(x, y + Math.sin(t * 11) * 5 * scale);
-  ctx.rotate(-0.095 + 0.08 * Math.sin(t * 14));
+  ctx.translate(x, y + Math.sin(time * 11) * 5 * scale);
+  ctx.rotate(-0.095 + 0.08 * Math.sin(time * 14));
   ctx.scale(scale, scale);
   ctx.lineJoin = 'round';
   ctx.beginPath();
@@ -2694,11 +2713,11 @@ function drawFishCallout(
   ctx.textBaseline = 'middle';
   ctx.strokeStyle = '#fff7dc';
   ctx.fillStyle = star ? '#8e230c' : '#dc1535';
-  const label = star ? (local ? '★ 你 ×2!' : '★ C位 ×2!') : '阿嚏!!';
+  const label = star ? (local ? t('★ 你 ×2!', '★ YOU ×2!') : t('★ C位 ×2!', '★ ×2 SPOT!')) : t('阿嚏!!', 'ACHOO!!');
   ctx.strokeText(label, 0, 2, 138);
   ctx.fillText(label, 0, 2, 138);
   if (star) {
-    const starX = Math.sin(t * 5) * 72;
+    const starX = Math.sin(time * 5) * 72;
     ctx.fillStyle = '#fffa8133';
     ctx.beginPath();
     ctx.arc(starX, -23, 20, 0, Math.PI * 2);
@@ -2905,7 +2924,8 @@ function drawPhoto(
   }
   if (reveal && state.stampText) {
     const stampW = Math.min(w, h * 1.6) * (live ? 0.81 : 0.94);
-    drawStamp(ctx, w / 2, bottom - stampW * (failed ? 0.055 : 0.061), state.stampText, state.outcome,
+    const stamp = mode === 'print' ? state.stampText : photoStamp(state);
+    drawStamp(ctx, w / 2, bottom - stampW * (failed ? 0.055 : 0.061), stamp, state.outcome,
       clamp(cache.stampScale, 0.8, 1.13), stampW);
   }
 
@@ -2946,13 +2966,15 @@ let localSeatId: SeatId = 0;
 export const act1Puffer = {
   id: 1,
   camLabel: 'STUDIO CAM 1',
-  titleZh: '拍照了，都瘦一点！',
+  get titleZh() { return t('拍照了，都瘦一点！', 'PUFF! Class Photo Chaos'); },
   titleEn: 'PUFF! Class Photo Chaos',
-  verbCardZh: '鼓大脸多拿分，挤爆相框最胖的糊玻璃！',
+  get verbCardZh() { return t('鼓大脸多拿分，挤爆相框最胖的糊玻璃！', 'Puff big to score — bust the frame & biggest fish squish!'); },
   verbCardEn: 'Puff big to score — bust the frame & biggest fish squish!',
-  minusLabel: '呼气',
-  plusLabel: '吸气',
-  quickChats: ['别吸了!', '我来缩!', '再大点!', '谁又吸!'],
+  get minusLabel() { return t('缩小', 'SHRINK'); },
+  get plusLabel() { return t('变大', 'PUFF!'); },
+  get quickChats(): ActModule['quickChats'] {
+    return [t('别吸了!', 'Stop puffing!'), t('我来缩!', 'I’ll shrink!'), t('再大点!', 'Go bigger!'), t('谁又吸!', 'Who puffed?!')];
+  },
 
   createInitialState(seed: number, isSingleActMode: boolean): Act1State {
     const state: Act1State = {
@@ -3219,30 +3241,30 @@ export const act1Puffer = {
     if (state.phase !== 'reveal') {
       if (overloaded || state.phase === 'rescue') {
         suggestedDir = -1;
-        guideHint = '快按 − 缩小救场!';
+        guideHint = t('快按 − 缩小救场!', 'Tap − to Shrink Fast!');
       } else if (state.shotIndex === 0) {
         if (perfect) {
-          guideHint = '刚刚好！别再鼓啦';
+          guideHint = t('刚刚好！别再鼓啦', 'Perfect! Hold Steady!');
         } else if (state.sizes[mySeatId] < 3) {
           suggestedDir = 1;
-          guideHint = '点 + 鼓大抢分';
+          guideHint = t('点 + 鼓大抢分', 'Tap + to Puff Big');
         }
       }
     }
 
-    let statusText = '还能鼓!';
+    let statusText = t('还能鼓!', 'ROOM LEFT!');
     if (state.phase === 'reveal') {
-      statusText = state.stampText || '📸 咔嚓!';
+      statusText = photoStamp(state) || t('📸 咔嚓!', '📸 SNAP!');
     } else if (state.phase === 'rescue') {
-      statusText = '最后一口！只能瘦！';
+      statusText = t('最后一口！只能瘦！', 'SHRINK ONLY!');
     } else if (state.eventWarning) {
       statusText = EVENT_LABELS[state.eventType];
     } else if (overloaded) {
-      statusText = '要爆了！快呼气！';
+      statusText = t('要爆了！快呼气！', 'TOO BIG! SHRINK!');
     } else if (perfect) {
-      statusText = '刚刚好！完美毕业照！';
+      statusText = t('刚刚好！完美毕业照！', 'PERFECT FIT! HOLD!');
     } else if (state.isFinalShot) {
-      statusText = '★ 最终毕业照 ×2 ★';
+      statusText = t('★ 最终毕业照 ×2 ★', '★ FINAL SHOT ×2 ★');
     }
 
     return {
@@ -3252,7 +3274,7 @@ export const act1Puffer = {
       meterLabel: pressureLabel(total, cap),
       danger: overloaded || (state.phase === 'reveal' && state.outcome === 'fail'),
       rescueOnly: state.phase === 'rescue',
-      countdownText: state.phase === 'reveal' ? '📸 咔嚓!' : `📸 ${remainSec.toFixed(1)}s`,
+      countdownText: state.phase === 'reveal' ? t('📸 咔嚓!', '📸 SNAP!') : `📸 ${remainSec.toFixed(1)}s`,
       statusText,
     };
   },
@@ -3293,8 +3315,11 @@ export const act1Puffer = {
     const state = Object.assign(act1Puffer.createInitialState(1, false), copy);
     state.phase = 'reveal';
     state.outcome = snap.outcome;
-    state.stampText = snap.stampText || copy?.stampText ||
-      (snap.outcome === 'fail' ? '失敗! FAIL!' : snap.outcome === 'perfect' ? '完美毕业照! PERFECT!' : '安全过关! OK!');
+    state.stampText = snap.stampText === 'ON AIR!' ? snap.stampText : photoStamp(state);
+    // ResultModal reads the caption after drawing, including on replay by a different locale.
+    if (copy?.sizes && copy.anyRescued !== undefined && !Object.isFrozen(snap)) {
+      snap.caption = photoCaption(state, snap.seatsCopy, copy.anyRescued);
+    }
     if (snap.outcome === 'fail' && !copy?.squishedSeats) {
       state.squishedSeats = [true, true, false, false];
     }

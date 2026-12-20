@@ -1,3 +1,4 @@
+import { isEn, onLangChange, t } from '../engine/i18n';
 import type {
   ActId,
   ActModule,
@@ -56,7 +57,10 @@ export class ResultModal {
   private lastLeaderboardSig = '';
   private activeTab: 'summary' | 'leaderboard' = 'summary';
   private inviteResetTimer: number | null = null;
-
+  private readonly unsubscribeLang: () => void;
+  private latestSnapshot?: ShowSnapshot;
+  private latestAssets?: AssetBundle;
+  private inviteState: 'idle' | 'copied' | 'code' = 'idle';
   // Cached DOM references inside overlay
   private readonly scoreNumEl: HTMLElement;
   private readonly bestBadgeEl: HTMLElement;
@@ -96,16 +100,17 @@ export class ResultModal {
     this.overlayEl.inert = true;
     this.overlayEl.setAttribute('aria-hidden', 'true');
     this.overlayEl.innerHTML = `
-      <div class="result-board" role="dialog" aria-modal="true" aria-label="本场节目结算">
+      <div class="result-board" role="dialog" aria-modal="true">
         <header class="result-header">
           <div class="result-header-left">
-            <span class="result-onair-pill">● 播出结束 WRAP</span>
-            <h2 class="result-title">事故直播结算！<span class="result-title-en">SHOW WRAP</span></h2>
-            <span class="result-mode-tag">60秒三连直播</span>
+            <span class="result-onair-pill"></span>
+            <h2 class="result-title"></h2>
+            <span class="result-mode-tag"></span>
+            <button type="button" data-action="toggle-lang"></button>
           </div>
           <div class="result-header-right">
             <div class="result-my-score-box">
-              <span class="result-my-score-label">本场个人得分</span>
+              <span class="result-my-score-label"></span>
               <span class="result-my-score-num">0</span>
             </div>
             <div class="result-best-badge">BEST 0</div>
@@ -113,15 +118,15 @@ export class ResultModal {
         </header>
 
         <div class="result-tabs">
-          <button type="button" class="result-tab-btn is-active" data-tab="summary">🎬 事故集锦 &amp; 嘉宾榜</button>
-          <button type="button" class="result-tab-btn" data-tab="leaderboard">🏆 全球事故榜 TOP 10</button>
+          <button type="button" class="result-tab-btn is-active" data-tab="summary"></button>
+          <button type="button" class="result-tab-btn" data-tab="leaderboard"></button>
         </div>
 
         <div class="result-body" data-active-tab="summary">
           <section class="result-main-col">
             <div class="result-section-label">
-              <span>📺 事故集锦 · HIGHLIGHT REEL</span>
-              <span class="result-tape-note">导播精选</span>
+              <span></span>
+              <span class="result-tape-note"></span>
             </div>
             <div class="highlight-reel">
               ${ACT_IDS.map(
@@ -138,14 +143,14 @@ export class ResultModal {
             </div>
 
             <div class="result-section-label">
-              <span>🎭 嘉宾排名 · 本场大赏</span>
+              <span></span>
             </div>
             <div class="result-seat-list"></div>
           </section>
 
           <aside class="result-lb-col">
             <div class="result-section-label">
-              <span>🏆 全球事故榜 TOP 10</span>
+              <span></span>
               <span class="result-lb-sub">GLOBAL LIVE</span>
             </div>
             <div class="result-lb-list"></div>
@@ -154,17 +159,14 @@ export class ResultModal {
 
         <footer class="result-footer">
           <button type="button" class="result-replay-btn">
-            <span class="result-replay-main">不算！重播！</span>
+            <span class="result-replay-main"></span>
             <span class="result-replay-sub">PLAY AGAIN</span>
           </button>
           <div class="result-secondary-actions">
-            <button type="button" class="result-alt-btn result-medley-btn" title="切换至60秒三连直播">
-              📺 玩60秒三连
-            </button>
-            <button type="button" class="result-alt-btn result-invite-btn">
-              邀请好友
-            </button>
-            <button type="button" class="result-alt-btn result-lobby-btn">回导播台</button>
+            <button type="button" class="result-alt-btn result-medley-btn"></button>
+            <button type="button" class="result-alt-btn result-invite-btn"></button>
+            <button type="button" class="result-alt-btn result-dual-btn"></button>
+            <button type="button" class="result-alt-btn result-lobby-btn"></button>
           </div>
         </footer>
       </div>
@@ -209,12 +211,13 @@ export class ResultModal {
     this.rankDialog.innerHTML = `
       <div class="rank-sheet">
         <header>
-          <h2 id="rank-title">全球事故榜 <span>TOP 10</span></h2>
-          <button type="button" class="pop-close-btn" aria-label="关闭排行榜">✕</button>
+          <h2 id="rank-title"></h2>
+          <button type="button" data-action="toggle-lang"></button>
+          <button type="button" class="pop-close-btn">✕</button>
         </header>
         <div class="rank-personal">
-          <span>本场得分 <b class="rank-score"></b></span>
-          <span>个人最佳 <b class="rank-best"></b></span>
+          <span><span class="rank-score-label"></span> <b class="rank-score"></b></span>
+          <span><span class="rank-best-label"></span> <b class="rank-best"></b></span>
         </div>
         <div class="result-lb-list"></div>
       </div>`;
@@ -224,6 +227,45 @@ export class ResultModal {
     this.rankBest = this.rankDialog.querySelector('.rank-best')!;
 
     this.bindEvents();
+    this.syncLanguage();
+    this.unsubscribeLang = onLangChange(() => {
+      this.syncLanguage();
+      this.renderedHighlightsSig = this.lastLeaderboardSig = this.rankSignature = '';
+      if (this.latestSnapshot && this.latestAssets) this.update(this.latestSnapshot, this.latestAssets);
+      else if (this.latestSnapshot && this.leaderboardOpen) this.syncStandalone(this.latestSnapshot);
+    });
+  }
+
+  private syncLanguage(): void {
+    const label = (selector: string, text: string) => {
+      this.overlayEl.querySelectorAll(selector).forEach(el => { el.textContent = text; });
+    };
+    this.overlayEl.querySelector('.result-board')!.setAttribute('aria-label', t('本场节目结算', 'Show results'));
+    this.overlayEl.querySelector('.result-title')!.innerHTML =
+      t('事故直播结算！<span class="result-title-en">SHOW WRAP</span>', "THAT'S A WRAP!");
+    label('.result-onair-pill', t('● 播出结束 WRAP', '● OFF AIR'));
+    label('.result-my-score-label', t('本场个人得分', 'YOUR SCORE'));
+    label('.result-tab-btn[data-tab="summary"]', t('🎬 事故集锦 & 嘉宾榜', '🎬 Reel & Awards'));
+    label('.result-tab-btn[data-tab="leaderboard"], .result-lb-col .result-section-label span:first-child', t('🏆 全球事故榜 TOP 10', '🏆 GLOBAL TOP 10'));
+    label('.result-main-col .result-section-label:first-child span:first-child', t('📺 事故集锦 · HIGHLIGHT REEL', '📺 HIGHLIGHT REEL'));
+    label('.result-tape-note', t('导播精选', 'Director’s Cut'));
+    label('.highlight-reel + .result-section-label span', t('🎭 嘉宾排名 · 本场大赏', '🎭 GUEST AWARDS'));
+    label('.result-replay-main', t('不算！重播！', 'REMATCH!'));
+    label('.result-lobby-btn', t('回导播台', 'Lobby'));
+    label('.result-dual-btn', t('双窗测联机', '2-Tab Test'));
+    this.switchMedleyBtn.title = t('切换至60秒三连直播', 'Switch to the 60s medley');
+    this.switchMedleyBtn.textContent = t('📺 玩60秒三连', '📺 Medley');
+    this.syncInvite();
+
+    this.rankDialog.querySelector('#rank-title')!.innerHTML = t('全球事故榜', 'GLOBAL') + ' <span>TOP 10</span>';
+    this.rankDialog.querySelector('.pop-close-btn')!.setAttribute('aria-label', t('关闭排行榜', 'Close ranks'));
+    this.rankDialog.querySelector('.rank-score-label')!.textContent = t('本场得分', 'Score');
+    this.rankDialog.querySelector('.rank-best-label')!.textContent = t('个人最佳', 'Best');
+  }
+
+  private syncInvite(): void {
+    this.inviteBtn.textContent = this.inviteState === 'copied' ? t('已复制!', 'Copied!')
+      : this.inviteState === 'code' ? t('房间码 ', 'Room ') + this.roomCode : t('邀请好友', 'Invite');
   }
 
   private bindEvents(): void {
@@ -232,7 +274,7 @@ export class ResultModal {
       this.setTab('leaderboard');
       this.callbacks.onOpenLeaderboard?.();
     });
-    this.rankDialog.querySelector('button')!.addEventListener('click', () => this.closeLeaderboard());
+    this.rankDialog.querySelector('.pop-close-btn')!.addEventListener('click', () => this.closeLeaderboard());
     this.rankDialog.addEventListener('click', e => {
       if (e.target === this.rankDialog) this.closeLeaderboard();
     });
@@ -240,6 +282,7 @@ export class ResultModal {
       this.callbacks.onReturnToLobby?.();
     });
 
+    this.overlayEl.querySelector('.result-dual-btn')!.addEventListener('click', () => this.callbacks.onOpenDualTest());
     this.replayBtn.addEventListener('click', () => {
       this.callbacks.onReplay(this.currentMode);
     });
@@ -251,15 +294,17 @@ export class ResultModal {
     this.inviteBtn.addEventListener('click', async () => {
       try {
         await this.callbacks.onCopyInvite();
-        this.inviteBtn.textContent = '已复制!';
+        this.inviteState = 'copied';
       } catch {
-        this.inviteBtn.textContent = `房间码 ${this.roomCode}`;
+        this.inviteState = 'code';
       }
+      this.syncInvite();
       if (this.inviteResetTimer !== null) {
         window.clearTimeout(this.inviteResetTimer);
       }
       this.inviteResetTimer = window.setTimeout(() => {
-        this.inviteBtn.textContent = '邀请好友';
+        this.inviteState = 'idle';
+        this.syncInvite();
         this.inviteResetTimer = null;
       }, 2200);
     });
@@ -280,6 +325,7 @@ export class ResultModal {
 
   public openLeaderboard(snapshot: ShowSnapshot): void {
     if (snapshot.isPreview || this.rankDialog.open) return;
+    this.latestSnapshot = snapshot;
     this.syncStandalone(snapshot);
     this.rankDialog.showModal();
     this.callbacks.onOpenLeaderboard?.();
@@ -308,6 +354,8 @@ export class ResultModal {
   }
 
   public update(snapshot: ShowSnapshot, assets: AssetBundle): void {
+    this.latestSnapshot = snapshot;
+    this.latestAssets = assets;
     if (this.leaderboardOpen) {
       if (snapshot.isPreview || snapshot.phase === 'result') this.closeLeaderboard();
       else this.syncStandalone(snapshot);
@@ -366,10 +414,10 @@ export class ResultModal {
 
   private renderFullSummary(snapshot: ShowSnapshot, assets: AssetBundle): void {
     const modeLabels: Record<GameMode, string> = {
-      medley: '60秒三连直播 MEDLEY',
-      act1: '单幕特辑 · CAM 1 河豚毕业照',
-      act2: '单幕特辑 · CAM 2 爷爷生日会',
-      act3: '单幕特辑 · CAM 3 朕要滑下去',
+      medley: t('60秒三连直播 MEDLEY', '60s MEDLEY'),
+      act1: t('单幕特辑 · CAM 1 河豚毕业照', 'CAM 1 · Puffer Photo'),
+      act2: t('单幕特辑 · CAM 2 爷爷生日会', 'CAM 2 · Birthday Bash'),
+      act3: t('单幕特辑 · CAM 3 朕要滑下去', 'CAM 3 · Royal Ride'),
     };
     this.modeTagEl.textContent = modeLabels[snapshot.mode];
     this.switchMedleyBtn.style.display = snapshot.mode === 'medley' ? 'none' : '';
@@ -423,20 +471,22 @@ export class ResultModal {
     ctx.clearRect(0, 0, w, h);
 
     const act = this.acts[actId];
+    const title = t(act.titleZh, act.titleEn);
 
     if (!played) {
       card.classList.add('is-standby');
-      this.drawSmpteColorBars(ctx, w, h, act.camLabel, act.titleZh);
-      captionEl.textContent = `未播出 · 点此单玩 ${act.titleZh}`;
+      this.drawSmpteColorBars(ctx, w, h, act.camLabel, title);
+      captionEl.textContent = t(`未播出 · 点此单玩 ${title}`, `Tap to play CAM ${actId}`);
     } else {
       card.classList.remove('is-standby');
       if (snap) {
         try {
           act.renderSnapshot(ctx, w, h, snap, assets);
         } catch {
-          this.drawSmpteColorBars(ctx, w, h, act.camLabel, act.titleZh);
+          this.drawSmpteColorBars(ctx, w, h, act.camLabel, title);
         }
-        captionEl.textContent = snap.caption || `${act.titleZh} · 事故留念`;
+        captionEl.textContent = snap.caption && isEn() !== /[\u3400-\u9fff]/.test(snap.caption)
+          ? snap.caption : t(`${title} · 事故留念`, `${title} · Bloopers`);
       } else {
         // Fallback: render final state directly so Polaroid is always vibrant!
         const actState = snapshot.actStates[actId];
@@ -455,12 +505,12 @@ export class ResultModal {
               'mini'
             );
           } catch {
-            this.drawSmpteColorBars(ctx, w, h, act.camLabel, act.titleZh);
+            this.drawSmpteColorBars(ctx, w, h, act.camLabel, title);
           }
         } else {
-          this.drawSmpteColorBars(ctx, w, h, act.camLabel, act.titleZh);
+          this.drawSmpteColorBars(ctx, w, h, act.camLabel, title);
         }
-        captionEl.textContent = `${act.titleZh} · 直播瞬间`;
+        captionEl.textContent = t(`${title} · 直播瞬间`, `${title} · Live`);
       }
       this.crt.drawCrtGlass(ctx, w, h, { isMini: true, timeSec: actId * 1.3 });
     }
@@ -506,20 +556,20 @@ export class ResultModal {
 
     // 1. 最佳上镜 MVP (highest total score)
     const byScore = [...seats].sort((a, b) => b.score - a.score);
-    awards.set(byScore[0].seatId, { label: '👑 最佳上镜 MVP', tone: 'gold' });
+    awards.set(byScore[0].seatId, { label: t('👑 最佳上镜 MVP', '👑 Showstopper MVP'), tone: 'gold' });
 
     // 2. 事故制造机 (highest failCount among remaining, or overall if failCount > 0)
     const remAfterMvp = seats.filter((s) => !awards.has(s.seatId));
     const byFail = [...remAfterMvp].sort((a, b) => b.stats.failCount - a.stats.failCount);
     if (byFail[0] && byFail[0].stats.failCount > 0) {
-      awards.set(byFail[0].seatId, { label: '💥 事故制造机', tone: 'crimson' });
+      awards.set(byFail[0].seatId, { label: t('💥 事故制造机', '💥 Chaos Gremlin'), tone: 'crimson' });
     }
 
     // 3. 全场最膨胀 (highest bigCount among remaining)
     const remForBig = seats.filter((s) => !awards.has(s.seatId));
     const byBig = [...remForBig].sort((a, b) => b.stats.bigCount - a.stats.bigCount);
     if (byBig[0] && byBig[0].stats.bigCount > 0) {
-      awards.set(byBig[0].seatId, { label: '🐡 全场最膨胀', tone: 'violet' });
+      awards.set(byBig[0].seatId, { label: t('🐡 全场最膨胀', '🐡 Biggest Ego'), tone: 'violet' });
     }
 
     // 4. 全班最懂事 (highest rescueCount + perfectCount among remaining)
@@ -535,16 +585,16 @@ export class ResultModal {
       awards.set(
         byRescue[0].seatId,
         helped > 0
-          ? { label: '🛡️ 全班最懂事', tone: 'mint' }
-          : { label: '🍿 淡定吃瓜王', tone: 'mint' }
+          ? { label: t('🛡️ 全班最懂事', '🛡️ Team Saver'), tone: 'mint' }
+          : { label: t('🍿 淡定吃瓜王', '🍿 Cool as Ice'), tone: 'mint' }
       );
     }
 
     // Ensure every remaining seat gets a funny variety-show title!
     const fallbacks: ComedyAward[] = [
-      { label: '⚡ 极速手抖王', tone: 'crimson' },
-      { label: '🎤 特邀气氛组', tone: 'violet' },
-      { label: '📺 深夜打工人', tone: 'mint' },
+      { label: t('⚡ 极速手抖王', '⚡ Speed Tapper'), tone: 'crimson' },
+      { label: t('🎤 特邀气氛组', '🎤 Hype Crew'), tone: 'violet' },
+      { label: t('📺 深夜打工人', '📺 Night Owl'), tone: 'mint' },
     ];
     let fbIdx = 0;
     for (const s of seats) {
@@ -604,8 +654,8 @@ export class ResultModal {
       list.innerHTML = `
         <div class="lb-empty">
           <div class="lb-empty-icon">📡</div>
-          <div class="lb-empty-text">正在同步全球榜单</div>
-          <div class="lb-empty-sub">个人历史最高 ${Math.round(personalBest)} 分</div>
+          <div class="lb-empty-text">${t('正在同步全球榜单', 'Syncing global ranks…')}</div>
+          <div class="lb-empty-sub">${t('个人历史最高', 'Personal best')} ${Math.round(personalBest)} ${t('分', 'pts')}</div>
         </div>
       `;
       return;
@@ -628,6 +678,7 @@ export class ResultModal {
   }
 
   public destroy(): void {
+    this.unsubscribeLang();
     if (this.inviteResetTimer !== null) {
       window.clearTimeout(this.inviteResetTimer);
       this.inviteResetTimer = null;

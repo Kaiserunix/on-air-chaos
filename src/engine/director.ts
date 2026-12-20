@@ -20,9 +20,12 @@ import type {
   ShowPhase,
   ShowSnapshot,
 } from './types';
+import { onLangChange, t } from './i18n';
 import { SoundEngine } from './audio';
 import {
   IuiuBridge,
+  leaderboardName,
+  localizedGuest,
   type BridgeParticipant,
   type SyncedShowPacket,
 } from '../sdk/iuiuClient';
@@ -47,33 +50,65 @@ type ShowUpdate = Omit<SyncedShowPacket, 'actStates' | 'highlights'> & {
 
 export const RULE_CARDS: Record<ActId, Omit<RuleCard, 'selfTag' | 'skipReadyMs'>> = {
   1: {
-    actId: 1, headline: '按 + 变大，别挤爆！',
-    subline: '爆框最胖 0 分',
-    minusVerb: '缩小', plusVerb: '变大', isFinalX2: false,
+    actId: 1, isFinalX2: false,
+    get headline() { return t('按 + 变大，别挤爆！', "Tap + to Puff, Don't Pop!"); },
+    get subline() { return t('爆框最胖 0 分', 'Overfill = Biggest 0 pts'); },
+    get minusVerb() { return t('缩小', 'SHRINK'); },
+    get plusVerb() { return t('变大', 'PUFF!'); },
   },
   2: {
-    actId: 2, headline: '按住 + 吹蜡烛，保住假发！',
-    subline: '吹太猛假发飞走',
-    minusVerb: '收气', plusVerb: '长按 + 吹', isFinalX2: false,
+    actId: 2, isFinalX2: false,
+    get headline() { return t('按住 + 吹蜡烛，保住假发！', 'Hold + to Blow, Save The Wig!'); },
+    get subline() { return t('吹太猛假发飞走', 'Too Hard = Wig Flies Off'); },
+    get minusVerb() { return t('收气', 'SOFT'); },
+    get plusVerb() { return t('长按 + 吹', 'HOLD + BLOW'); },
   },
   3: {
-    actId: 3, headline: '按左右稳住皇上！',
-    subline: '歪过头甩飞 · ×2',
-    minusVerb: '往左扶', plusVerb: '往右扶', isFinalX2: true,
+    actId: 3, isFinalX2: true,
+    get headline() { return t('按左右稳住皇上！', 'Balance The Emperor!'); },
+    get subline() { return t('歪过头甩飞 · ×2', 'Tip Over = Eject · ×2'); },
+    get minusVerb() { return t('往左扶', 'LEFT'); },
+    get plusVerb() { return t('往右扶', 'RIGHT'); },
   },
 };
 
 // The desk and bot chatter share the same four keycaps, including in single-act mode.
-export const QUICK_CHATS: Record<ActId, ActModule['quickChats']> = {
-  1: ['别吸了!', '我来缩!', '再大点!', '谁又吸!'],
-  2: ['假发要飞!', '快收气!', '谁在猛吹!', '加点力!'],
-  3: ['救驾!!', '别往那抬!', '别贪元宝!', '皇上飞啦!'],
+const CHAT_LINES = {
+  1: [['别吸了!', 'Stop puffing!'], ['我来缩!', "I'll shrink!"], ['再大点!', 'Go bigger!'], ['谁又吸!', 'Who puffed?!']],
+  2: [['假发要飞!', "Wig's lifting!"], ['快收气!', 'Ease off!'], ['谁在猛吹!', 'Too hard!!'], ['加点力!', 'Blow more!']],
+  3: [['救驾!!', 'Save him!!'], ['别往那抬!', 'Wrong way!'], ['别贪元宝!', 'Ignore gold!'], ['皇上飞啦!', "He's flying!"]],
+} as const;
+
+const PREVIEW_LINES = [
+  ['玻璃要裂了!!', 'Glass is cracking!!'],
+  ['假发起飞!!', 'Wig liftoff!!'],
+  ['皇上飞啦!!', "He's airborne!!"],
+] as const;
+
+function chatPresets(id: ActId): ActModule['quickChats'] {
+  const [a, b, c, d] = CHAT_LINES[id];
+  return [t(a[0], a[1]), t(b[0], b[1]), t(c[0], c[1]), t(d[0], d[1])];
+}
+
+export const QUICK_CHATS = {
+  get 1() { return chatPresets(1); },
+  get 2() { return chatPresets(2); },
+  get 3() { return chatPresets(3); },
 };
 
+const KNOWN_LINES = [...CHAT_LINES[1], ...CHAT_LINES[2], ...CHAT_LINES[3], ...PREVIEW_LINES];
+function localizedChat(text: string): string {
+  const pair = KNOWN_LINES.find(([zh, en]) => text === zh || text === en);
+  return pair ? t(pair[0], pair[1]) : text;
+}
+
 function guestName(name: string, seatId: SeatId): string {
-  // Preserve SDK identities, custom names and dual-window P1/P2 labels.
-  return name.trim().replace(/^嘉宾#?(\d{1,2})$/, (_, n: string) => '主播' + n.padStart(2, '0'))
-    || `P${seatId + 1}`;
+  // Only rewrite generated names. Keep custom SDK identities intact.
+  const raw = name.trim();
+  const host = /^(?:嘉宾|Guest|主播|Host)\s*#?(\d{1,2})$/.exec(raw);
+  if (host) return t('主播', 'Host') + host[1].padStart(2, '0');
+  if (!raw || raw === '嘉宾' || raw === 'Guest') return t('嘉宾P', 'Guest P') + (seatId + 1);
+  return localizedGuest(raw);
 }
 
 interface SeatPaletteEntry {
@@ -95,7 +130,7 @@ const SEAT_PALETTE: readonly SeatPaletteEntry[] = [
     hatId: 'grad',
     glassesId: 'none',
     badgeId: 'star',
-    botName: '阿强',
+    get botName() { return t('阿强', 'Joe'); },
     botPersona: 'honest',
   },
   {
@@ -105,7 +140,7 @@ const SEAT_PALETTE: readonly SeatPaletteEntry[] = [
     hatId: 'party',
     glassesId: 'round',
     badgeId: 'heart',
-    botName: '小王',
+    get botName() { return t('小王', 'Mochi'); },
     botPersona: 'greedy',
   },
   {
@@ -115,7 +150,7 @@ const SEAT_PALETTE: readonly SeatPaletteEntry[] = [
     hatId: 'headband',
     glassesId: 'shades',
     badgeId: 'diamond',
-    botName: '阿珍',
+    get botName() { return t('阿珍', 'Yumi'); },
     botPersona: 'honest',
   },
   {
@@ -125,21 +160,23 @@ const SEAT_PALETTE: readonly SeatPaletteEntry[] = [
     hatId: 'crown',
     glassesId: 'spiral',
     badgeId: 'club',
-    botName: '老张',
+    get botName() { return t('老张', 'Kenji'); },
     botPersona: 'copycat',
   },
 ];
 
 const AVATAR_COLORS = [
-  { color: '#FFD84D', accent: '#FFF3B0', name: '黄色' },
-  { color: '#FF5E8A', accent: '#FFC7D8', name: '粉色' },
-  { color: '#35D4FF', accent: '#C4F3FF', name: '蓝色' },
-  { color: '#4BE38A', accent: '#C8FBE0', name: '绿色' },
-  { color: '#FF8A3D', accent: '#FFD6B5', name: '橙色' },
-  { color: '#C084FC', accent: '#EBD4FF', name: '紫色' },
+  { color: '#FFD84D', accent: '#FFF3B0', get name() { return t('黄色', 'Yellow'); } },
+  { color: '#FF5E8A', accent: '#FFC7D8', get name() { return t('粉色', 'Pink'); } },
+  { color: '#35D4FF', accent: '#C4F3FF', get name() { return t('蓝色', 'Blue'); } },
+  { color: '#4BE38A', accent: '#C8FBE0', get name() { return t('绿色', 'Green'); } },
+  { color: '#FF8A3D', accent: '#FFD6B5', get name() { return t('橙色', 'Orange'); } },
+  { color: '#C084FC', accent: '#EBD4FF', get name() { return t('紫色', 'Purple'); } },
 ] as const;
 
-const BLOWER_POSITIONS = ['左上', '左下', '右上', '右下'] as const;
+const BLOWER_POSITIONS = [
+  ['左上', 'Top-Left'], ['左下', 'Bottom-Left'], ['右上', 'Top-Right'], ['右下', 'Bottom-Right'],
+] as const;
 
 function buildRuleCard(actId: ActId, mySeatId: SeatId, seats: SeatMeta[]): RuleCard {
   let selfTag: string;
@@ -148,11 +185,13 @@ function buildRuleCard(actId: ActId, mySeatId: SeatId, seats: SeatMeta[]): RuleC
     const me = seats[mySeatId];
     const color = AVATAR_COLORS.find(c => c.color === me?.color) ?? AVATAR_COLORS[mySeatId];
     const symbol = me?.symbol || SEAT_PALETTE[mySeatId].symbol;
-    selfTag = `你是 ${symbol === '◆' ? '♦' : symbol} ${color.name}河豚`;
+    const badge = symbol === '◆' ? '♦' : symbol;
+    selfTag = t(`你是 ${badge} ${color.name}河豚`, `You: ${badge} ${color.name} Puffer`);
   } else if (actId === 2) {
-    selfTag = `控制${BLOWER_POSITIONS[mySeatId]}方嘉宾`;
+    const [zh, en] = BLOWER_POSITIONS[mySeatId];
+    selfTag = t(`控制${zh}方嘉宾`, `You: ${en} Guest`);
   } else {
-    selfTag = `你是 P${mySeatId + 1} 轿夫`;
+    selfTag = t(`你是 P${mySeatId + 1} 轿夫 · ×2 终局`, `You: P${mySeatId + 1} Bearer · ×2 Finale`);
   }
   return { ...RULE_CARDS[actId], selfTag, skipReadyMs: RULE_SKIP_READY_MS };
 }
@@ -195,7 +234,7 @@ function makeDefaultSeat(seatId: SeatId, overrides?: Partial<SeatMeta>): SeatMet
   return {
     seatId,
     playerId: overrides?.playerId ?? `local_bot_${seatId}`,
-    name: overrides?.name ? guestName(overrides.name, seatId) : p.botName,
+    name: overrides?.isBot === false || overrides?.name ? guestName(overrides.name ?? '', seatId) : p.botName,
     isBot: overrides?.isBot ?? true,
     botPersona: overrides?.botPersona ?? p.botPersona,
     color: overrides?.color ?? colorEntry.color,
@@ -242,6 +281,7 @@ export class GameDirector {
   private personalBest = 0;
   private roomCode = 'LIVE';
   private isOnline = false;
+  private readonly unsubscribeLang: () => void;
   private isHost = true;
   private readonly isPreview: boolean;
 
@@ -304,7 +344,7 @@ export class GameDirector {
       onRemoteReplay: (mode) => this.handleRemoteReplay(mode),
       onBotAiTick: (botPlayerId, dtMs) => this.handleSdkBotTick(botPlayerId, dtMs),
       onLeaderboardUpdate: (rows) => {
-        this.leaderboard = rows;
+        this.leaderboard = rows.map(row => ({ ...row, name: leaderboardName(row.name) }));
       },
       onPersonalBestUpdate: (best) => {
         this.personalBest = Math.max(this.personalBest, best);
@@ -333,7 +373,7 @@ export class GameDirector {
     this.seats = [
       makeDefaultSeat(0, {
         playerId: this.bridge.getMyPlayerId(),
-        name: this.isPreview ? '主播01' : this.bridge.getMyName(),
+        name: this.isPreview ? t('主播01', 'Host01') : this.bridge.getMyName(),
         isBot: this.isPreview,
         avatar: this.bridge.getMyAvatar(),
       }),
@@ -350,6 +390,35 @@ export class GameDirector {
       this.resetPreviewCycle();
     } else {
       this.resetShow('medley', 'lobby');
+    }
+    this.unsubscribeLang = onLangChange(() => {
+      this.localizeSeats(this.seats);
+      for (const msg of this.danmaku) {
+        msg.text = localizedChat(msg.text);
+        msg.authorName = this.seats[msg.seatId]?.name ?? msg.authorName;
+      }
+      this.leaderboard = this.leaderboard.map(row => ({ ...row, name: leaderboardName(row.name) }));
+      this.localizeHighlights();
+      this.renderCurrentFrame(0);
+    });
+  }
+
+  private localizeSeats(seats: SeatMeta[]): void {
+    for (const seat of seats) {
+      seat.name = seat.isBot && !(this.isPreview && seat.seatId === 0)
+        ? SEAT_PALETTE[seat.seatId].botName : guestName(seat.name, seat.seatId);
+    }
+  }
+
+  private localizeHighlights(): void {
+    for (const id of ACT_IDS) {
+      const snap = this.highlights[id];
+      if (!snap) continue;
+      this.localizeSeats(snap.seatsCopy);
+      const act = this.acts[id];
+      if (snap.stampText === 'ON AIR!') {
+        snap.caption = `${act.camLabel} · ${t(act.titleZh, act.titleEn)}`;
+      }
     }
   }
 
@@ -443,6 +512,7 @@ export class GameDirector {
   }
 
   public destroy(): void {
+    this.unsubscribeLang();
     if (!this.isPreview) {
       window.removeEventListener('blur', this.releaseLocalHold);
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
@@ -787,7 +857,7 @@ export class GameDirector {
       outcome: 'safe',
       dramaScore: 10,
       stampText: 'ON AIR!',
-      caption: `${act.camLabel} · ${act.titleZh}`,
+      caption: `${act.camLabel} · ${t(act.titleZh, act.titleEn)}`,
       stateCopy: clonePlain(this.actStates[actId] as Record<string, unknown>),
       seatsCopy: clonePlain(this.seats),
     };
@@ -839,7 +909,7 @@ export class GameDirector {
         seatId: 1,
         authorName: this.seats[1].name,
         color: '#FF5E8A',
-        text: '玻璃要裂了!!',
+        text: t(...PREVIEW_LINES[0]),
         createdAt: Date.now(),
       },
     ];
@@ -868,29 +938,29 @@ export class GameDirector {
       return;
     }
 
-    const t = this.previewElapsedMs;
-    this.phaseElapsedMs = t < 2900 ? t : t - 2900;
+    const elapsedMs = this.previewElapsedMs;
+    this.phaseElapsedMs = elapsedMs < 2900 ? elapsedMs : elapsedMs - 2900;
 
     // 0.00s - 1.75s: CAM 1 Pufferfish class photo -> rapid '+' puffs -> giant glass squish + FAIL stamp!
-    if (t < 1750) {
+    if (elapsedMs < 1750) {
       this.phase = 'playing';
       this.activeAct = 1;
 
       // Rapidly fire '+' button presses during early shot phase so all 4 puffers swell into overload
       const baseNow = Math.max(10_000, nowMs);
-      if (t >= 260 && !this.previewPulseFlags.has(1)) {
+      if (elapsedMs >= 260 && !this.previewPulseFlags.has(1)) {
         this.previewPulseFlags.add(1);
         this.acts[1].applyInput(this.actStates[1], 0, 1, baseNow);
         this.acts[1].applyInput(this.actStates[1], 1, 1, baseNow);
         this.shell?.triggerButtonFlash(1);
       }
-      if (t >= 520 && !this.previewPulseFlags.has(2)) {
+      if (elapsedMs >= 520 && !this.previewPulseFlags.has(2)) {
         this.previewPulseFlags.add(2);
         this.acts[1].applyInput(this.actStates[1], 2, 1, baseNow + 300);
         this.acts[1].applyInput(this.actStates[1], 3, 1, baseNow + 300);
         this.shell?.triggerButtonFlash(1);
       }
-      if (t >= 760 && !this.previewPulseFlags.has(3)) {
+      if (elapsedMs >= 760 && !this.previewPulseFlags.has(3)) {
         this.previewPulseFlags.add(3);
         this.acts[1].applyInput(this.actStates[1], 0, 1, baseNow + 600);
         this.acts[1].applyInput(this.actStates[1], 1, 1, baseNow + 600);
@@ -898,7 +968,7 @@ export class GameDirector {
       }
 
       // Advance shot clock to hit 4.2s shutter right at ~1.22s real time, then hold dramatic squish freeze!
-      const speed = t < 1240 ? 3.42 : 0.72;
+      const speed = elapsedMs < 1240 ? 3.42 : 0.72;
       const simDt = dtMs * speed;
       this.actElapsedMs += simDt;
       this.matchElapsedMs = this.actElapsedMs;
@@ -907,7 +977,7 @@ export class GameDirector {
     }
 
     // 1.75s - 2.35s: CAM 2 Grandpa Birthday -> max hurricane blow -> wig rockets into orbit!
-    if (t < 2350) {
+    if (elapsedMs < 2350) {
       if (this.previewSegment !== 2) {
         this.previewSegment = 2;
         this.phase = 'playing';
@@ -938,7 +1008,7 @@ export class GameDirector {
             seatId: 2,
             authorName: this.seats[2].name,
             color: '#35D4FF',
-            text: '假发起飞!!',
+            text: t(...PREVIEW_LINES[1]),
             createdAt: Date.now(),
           },
         ];
@@ -952,7 +1022,7 @@ export class GameDirector {
     }
 
     // 2.35s - 2.90s: CAM 3 Emperor Palanquin -> extreme tilt + Royal Eject slide!
-    if (t < 2900) {
+    if (elapsedMs < 2900) {
       if (this.previewSegment !== 3) {
         this.previewSegment = 3;
         this.phase = 'playing';
@@ -979,7 +1049,7 @@ export class GameDirector {
             seatId: 3,
             authorName: this.seats[3].name,
             color: '#4BE38A',
-            text: '皇上飞啦!!',
+            text: t(...PREVIEW_LINES[2]),
             createdAt: Date.now(),
           },
         ];
@@ -1112,7 +1182,7 @@ export class GameDirector {
         seatId,
         authorName,
         color,
-        text,
+        text: localizedChat(text),
         createdAt: Date.now(),
       },
     ];
@@ -1329,7 +1399,8 @@ export class GameDirector {
     this.seatHolds = packet.seatHolds ? [...packet.seatHolds] : [0, 0, 0, 0];
 
     if (Array.isArray(packet.seats) && packet.seats.length === 4) {
-      this.seats = packet.seats;
+      this.seats = packet.seats.map(seat => ({ ...seat }));
+      this.localizeSeats(this.seats);
       const myId = this.bridge.getMyPlayerId();
       const idx = this.seats.findIndex((s) => s.playerId === myId);
       if (idx >= 0) {
@@ -1346,6 +1417,7 @@ export class GameDirector {
 
     if (packet.highlights !== undefined) {
       this.highlights = packet.highlights;
+      this.localizeHighlights();
       this.highlightsVersion++;
     }
     this.sfxSeq = packet.sfxSeq;
