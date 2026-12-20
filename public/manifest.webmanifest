@@ -1,0 +1,14 @@
+{
+  "name": "事故直播中！ON AIR!",
+  "short_name": "事故直播中！ON AIR",
+  "start_url": "/kaiserunix/on-air-chaos?utm_source=pwa",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070910",
+  "theme_color": "#0a0a0a",
+  "description": "事故直播中！ON AIR! — Multiplayer Web Game PWA powered by iuiu",
+  "categories": [
+    "games",
+    "entertainment"
+  ]
+}

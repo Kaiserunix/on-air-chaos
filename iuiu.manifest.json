@@ -1,0 +1,59 @@
+{
+  "$schema": "https://11i.xyz/schemas/iuiu-manifest.v1.json",
+  "name": "事故直播中！ON AIR! — 60 Seconds of Disaster",
+  "shortName": "事故直播中 ON AIR!",
+  "tagline": "4人同按「− / +」操作失控深夜综艺导播台！60秒3大直播事故：河豚毕业照、吹蜡烛保爷爷假发、抬龙轿保皇帝别滑飞！4-Player 2-Button Late-Night TV Disaster Party!",
+  "description": "《事故直播中！》(ON AIR! — 60 Seconds of Disaster) 是一款90年代复古深夜日综导播台 × 橡皮管赛璐珞卡通风格的2~4人极速互坑派对游戏。全场只需两个巨型机械按钮「−」和「+」，60秒内无缝切换3路直播机位：CAM 1《河豚毕业照》抢镜头别把玻璃挤爆、CAM 2《吹蜡烛别吹爷爷》猛吹灭蜡烛别把爷爷假发吹上天、CAM 3《朕要滑下去了》双倍分终局抬轿别让皇帝飞出去！支持1链即玩、AI自动补位、双窗秒测联机、快捷综艺弹幕、嘉宾换装与全球防作弊排行榜。\n\nON AIR! is a 90s late-night Japanese TV broadcast studio × rubber-hose cel-animation multiplayer chaos party game. 4 players share 2 chunky arcade buttons (− / +) across 3 live broadcast disasters in 60 seconds: Pufferfish Grad Photo, Blow the Candles (Not Grandpa's Wig!), and Don't Drop the Emperor! Instant 1-link multiplayer, AI fill, live danmaku chat, custom studio avatars, and global anti-cheat leaderboards.",
+  "controls": "PC: A / ← (−) & D / → / Space (+), 1-4 Quick Danmaku | Mobile: Tap or Hold − and + console buttons",
+  "genre": "party",
+  "tags": ["iuiu-jam", "multiplayer", "party"],
+  "orientation": "any",
+  "ageRating": "everyone",
+  "themeColor": "#14100d",
+  "splashBgColor": "#120e0b",
+  "icon": "public/meta/icon.png",
+  "cover": "public/meta/cover.png",
+  "assets": {
+    "icon": "public/meta/icon.png",
+    "cover": "public/meta/cover.png",
+    "localizedScreenshots": {
+      "zh": {
+        "landscape": "public/meta/shot1.png",
+        "portrait": "storefront/portrait_zh.png"
+      },
+      "en": {
+        "landscape": "public/meta/shot2.png",
+        "portrait": "storefront/portrait_en.png"
+      }
+    },
+    "screenshots": [
+      "public/meta/shot1.png",
+      "public/meta/shot2.png",
+      "public/meta/shot3.png",
+      "public/meta/cover.png"
+    ]
+  },
+  "build": {
+    "dir": "./dist",
+    "entryFile": "index.html",
+    "uiMode": "custom",
+    "autoInjectSdk": true
+  },
+  "distribute": {
+    "channels": "all_enabled",
+    "runPreflight": true,
+    "autoDistribute": true
+  },
+  "locales": {
+    "zh-CN": {
+      "name": "事故直播中！ON AIR!",
+      "shortName": "事故直播中！",
+      "tagline": "4人同按「− / +」操作失控深夜综艺导播台！60秒3大直播事故：河豚毕业照、保爷爷假发、稳住皇上龙轿！"
+    },
+    "en": {
+      "name": "ON AIR! — 60 Seconds of Disaster",
+      "shortName": "ON AIR!",
+      "tagline": "4-Player 2-Button Late-Night Japanese TV Broadcast Disaster Party! 3 chaotic live cams in 60s!"
+    }
+  }
+}

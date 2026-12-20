@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.iuiu-dist/
+.agents/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*
+HANDOFF.md
+research/astra_prompts/
+research/all_50_helium_reports.json
+*.log
+.DS_Store
+Thumbs.db

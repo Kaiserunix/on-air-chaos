@@ -1,0 +1,1472 @@
+import './console.css';
+import type {
+  ActHudInfo,
+  ActId,
+  ActModule,
+  ActSnapshot,
+  ActionDir,
+  AssetBundle,
+  AvatarStyle,
+  GameMode,
+  HoldDir,
+  SeatMeta,
+  ShellCallbacks,
+  ShowSnapshot,
+} from '../engine/types';
+import { ASSET_FILES } from '../engine/assets';
+import { QUICK_CHATS, RULE_SKIP_READY_MS, ZOOM_OUT_MS } from '../engine/director';
+import { CrtOverlayRenderer } from './crtOverlay';
+import { ResultModal } from './ResultModal';
+
+const DIRECTIVES: Record<ActId, string> = {
+  1: '鼓大脸·别挤爆!',
+  2: '灭蜡烛·保假发!',
+  3: '稳住龙轿×2!',
+};
+
+const GUIDE_ACTS = [
+  {
+    id: 1, number: '①', icon: '🐡', step: '鼓大脸别挤爆', title: '河豚毕业照',
+    rule: '按 + 鼓大脸抢高分，按 − 缩回救场；快门时相框挤爆，最胖的人 0 分糊玻璃！',
+    minus: '− 呼气缩小', plus: '+ 吸气变大',
+    art: ['act1_bg', 'puffer_body', 'puffer_face_normal', 'grad_hat'],
+  },
+  {
+    id: 2, number: '②', icon: '🎂', step: '控风灭烛保假发', title: '爷爷吹蜡烛 (3D)',
+    rule: '长按 + 合力吹灭 5 根蜡烛，盯紧 3D 假发！吹飞假发时最猛者 0 分，收气者拿保底分！',
+    minus: '− 紧急收气', plus: '长按 + 猛吹',
+    art: ['act2_bg', 'grandpa_shock', 'grandpa_wig', 'birthday_cake'],
+  },
+  {
+    id: 3, number: '③', icon: '👑', step: '扶稳龙轿护皇上', title: '抬皇上龙轿 (×2 终局)',
+    rule: '全员长按或连点 − 左扶 / + 右扶稳住轿身！稳在绿区拿 ×2 高分，抢路边金元宝 +60，别甩飞皇上！',
+    minus: '− 往左扶', plus: '+ 往右扶',
+    art: ['act3_bg', 'sedan_chair', 'emperor', 'emperor_crown'],
+  },
+] as const;
+
+function vuMeter(channel: 'L' | 'R'): string {
+  // Dial and pointer share a pivot in SVG coordinates.
+  const ticks = Array.from({ length: 21 }, (_, i) =>
+    `<path transform="rotate(${i * 5 - 50} 40 42)" d="M40 14v${i % 5 ? 3 : 6}"
+      stroke="${i < 15 ? '#3a1d0d' : '#be1c0b'}" stroke-width="${i % 5 ? 0.85 : 1.6}"/>`
+  ).join('');
+  return `<div class="vu-meter-box vu-${channel.toLowerCase()}" aria-hidden="true">
+    <svg class="vu-svg" viewBox="0 0 80 46">
+      <path d="M17 22.7A30 30 0 0 1 52.7 14.8" stroke="#391f10" stroke-width="1.5" fill="none"/>
+      <path d="M52.7 14.8A30 30 0 0 1 63 22.7" stroke="#cd1d0c" stroke-width="3" fill="none"/>
+      ${ticks}
+      <g font-size="6.5" font-family="Arial" font-weight="900" fill="#361806" text-anchor="middle">
+        <text x="11" y="21">-20</text><text x="25" y="12">-7</text><text x="40" y="9">-3</text>
+        <text x="55" y="12" fill="#ab1507">0</text><text x="69" y="21" fill="#ab1507">+3</text>
+        <text x="40" y="31" font-size="8">VU</text>
+      </g>
+      <line class="vu-needle vu-needle-${channel.toLowerCase()}" x1="40" y1="42" x2="40" y2="10" stroke="#1a110a" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="40" cy="42" r="4" fill="#2b211a" stroke="#77512a"/>
+      <path d="M1 1H79Q62 4 45 15T1 25Z" fill="#fff" opacity=".23"/>
+    </svg>
+    <span class="vu-cap">VU-${channel}</span>
+  </div>`;
+}
+
+const AVATAR_SWATCHES = [
+  { idx: 0, hex: '#FFD84D', name: '柠檬黄' },
+  { idx: 1, hex: '#FF5E8A', name: '桃红粉' },
+  { idx: 2, hex: '#35D4FF', name: '青天蓝' },
+  { idx: 3, hex: '#4BE38A', name: '薄荷绿' },
+  { idx: 4, hex: '#FF8A3D', name: '橘子橙' },
+  { idx: 5, hex: '#C084FC', name: '葡萄紫' },
+];
+
+const HAT_OPTIONS: Array<{ id: AvatarStyle['hatId']; icon: string; label: string }> = [
+  { id: 'grad', icon: '🎓', label: '学士帽' },
+  { id: 'crown', icon: '👑', label: '小皇冠' },
+  { id: 'party', icon: '🎉', label: '派对帽' },
+  { id: 'headband', icon: '🔥', label: '热血带' },
+];
+
+const GLASSES_OPTIONS: Array<{ id: AvatarStyle['glassesId']; icon: string; label: string }> = [
+  { id: 'none', icon: '—', label: '无' },
+  { id: 'round', icon: '👓', label: '圆镜' },
+  { id: 'shades', icon: '🕶', label: '墨镜' },
+  { id: 'spiral', icon: '🌀', label: '晕眩' },
+];
+
+const BADGE_OPTIONS: Array<{ id: AvatarStyle['badgeId']; icon: string; label: string }> = [
+  { id: 'star', icon: '★', label: '星' },
+  { id: 'heart', icon: '♥', label: '心' },
+  { id: 'diamond', icon: '◆', label: '钻' },
+  { id: 'club', icon: '♣', label: '花' },
+];
+
+const HAT_EMOJI_MAP: Record<AvatarStyle['hatId'], string> = {
+  grad: '🎓',
+  crown: '👑',
+  party: '🎉',
+  headband: '🔥',
+};
+
+const GLASSES_EMOJI_MAP: Record<AvatarStyle['glassesId'], string> = {
+  none: '',
+  round: '👓',
+  shades: '🕶',
+  spiral: '🌀',
+};
+
+const MODE_OPTIONS: Array<{ id: GameMode; title: string; desc: string }> = [
+  { id: 'medley', title: '📺 60秒三连直播', desc: 'CAM 1 → CAM 2 → CAM 3 ×2 终极决战' },
+  { id: 'act1', title: '🐡 单玩 CAM 1', desc: '河豚毕业照 · 60秒膨胀互坑特辑' },
+  { id: 'act2', title: '🎂 单玩 CAM 2', desc: '吹蜡烛别吹爷爷 · 假发保卫战' },
+  { id: 'act3', title: '👑 单玩 CAM 3', desc: '朕要滑下去了 · 龙轿狂飙护驾' },
+];
+
+type PopoverTab = 'studio' | 'room' | 'avatar' | 'mode';
+
+interface MiniSlotCache {
+  camId: ActId | 0;
+  renderedHighlightRef: ActSnapshot | undefined;
+  renderedAssetCount: number;
+  lastRenderMs: number;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export class ConsoleShell {
+  private readonly root: HTMLElement;
+  private readonly acts: Record<ActId, ActModule>;
+  private readonly callbacks: ShellCallbacks;
+  private readonly crt: CrtOverlayRenderer;
+  private readonly resultModal: ResultModal;
+
+  private readonly shellEl: HTMLDivElement;
+  private readonly mainCanvas: HTMLCanvasElement;
+  private readonly mainCtx: CanvasRenderingContext2D | null;
+  private readonly miniCanvases: [HTMLCanvasElement, HTMLCanvasElement];
+  private readonly miniCtxs: [CanvasRenderingContext2D | null, CanvasRenderingContext2D | null];
+  private readonly miniCamLabels: [HTMLElement, HTMLElement];
+  private readonly miniTimeLabels: [HTMLElement, HTMLElement];
+  private readonly miniBezels: [HTMLElement, HTMLElement];
+  private readonly camBadgeEl: HTMLElement;
+  private readonly actTitleEl: HTMLElement;
+  private readonly clockEl: HTMLElement;
+  private readonly roomBtn: HTMLButtonElement;
+  private readonly gearBtn: HTMLButtonElement;
+  private readonly ruleCardEl: HTMLButtonElement;
+  private readonly ruleTimeEl: HTMLElement;
+  private readonly guideDialog: HTMLDialogElement;
+  private readonly chatTrigger: HTMLButtonElement;
+
+  // Control deck refs
+  private readonly guestStripEl: HTMLDivElement;
+  private readonly danmakuBarEl: HTMLDivElement;
+  private readonly danmakuBtns: HTMLButtonElement[];
+  private readonly minusBtn: HTMLButtonElement;
+  private readonly plusBtn: HTMLButtonElement;
+  private readonly minusLabelEl: HTMLElement;
+  private readonly plusLabelEl: HTMLElement;
+  private readonly onAirLampEl: HTMLElement;
+  private readonly vuNeedleLeft: SVGLineElement;
+  private readonly vuNeedleRight: SVGLineElement;
+  private readonly camCheckItems: Record<ActId, HTMLElement>;
+
+  // Popover refs
+  private readonly popoverEl: HTMLDivElement;
+  private readonly popoverTabs: Record<PopoverTab, HTMLButtonElement>;
+  private readonly popoverPanels: Record<PopoverTab, HTMLDivElement>;
+  private readonly popoverRoomCodeEl: HTMLElement;
+  private readonly popoverNetPillEl: HTMLElement;
+  private readonly popoverCopyBtn: HTMLButtonElement;
+  private readonly popoverDualBtn: HTMLButtonElement;
+  private readonly popoverJoinInput: HTMLInputElement;
+  private readonly popoverJoinBtn: HTMLButtonElement;
+  private readonly popoverJoinStatusEl: HTMLElement;
+  private readonly avatarColorRow: HTMLDivElement;
+  private readonly avatarHatRow: HTMLDivElement;
+  private readonly avatarGlassesRow: HTMLDivElement;
+  private readonly avatarBadgeRow: HTMLDivElement;
+  private readonly modeListEl: HTMLDivElement;
+  private readonly toastEl: HTMLDivElement;
+
+  // Runtime state
+  private resizeObserver: ResizeObserver | null = null;
+  private lastSnapshot: ShowSnapshot | null = null;
+  private lastSeatsSig = '';
+  private lastRoomCode = '';
+  private lastMuted: boolean | null = null;
+  private lastAvatarSig = '';
+  private clockSecAccum = 0;
+
+  private miniCache: [MiniSlotCache, MiniSlotCache] = [
+    { camId: 0, renderedHighlightRef: undefined, renderedAssetCount: -1, lastRenderMs: 0 },
+    { camId: 0, renderedHighlightRef: undefined, renderedAssetCount: -1, lastRenderMs: 0 },
+  ];
+
+  private buttonFlashTimers: Record<ActionDir, number | null> = { '-1': null, '1': null };
+  private vuLevelL = 0.25;
+  private vuLevelR = 0.22;
+  private vuKick = 0;
+  private lastVuKickMs = 0;
+  private popoverOpen = false;
+  private activePopoverTab: PopoverTab = 'room';
+  private toastTimer: number | null = null;
+  private readonly listeners = new AbortController();
+  // Insertion order gives priority to the most recent press, including key aliases.
+  private readonly holds = new Map<number | string, ActionDir>();
+  private focused = false;
+  private sizeDirty = true;
+  private copyTimer: number | undefined;
+
+  constructor(root: HTMLElement, acts: Record<ActId, ActModule>, callbacks: ShellCallbacks) {
+    this.root = root;
+    this.acts = acts;
+    this.callbacks = callbacks;
+    this.crt = new CrtOverlayRenderer();
+
+    this.root.innerHTML = '';
+
+    this.shellEl = document.createElement('div');
+    this.shellEl.className = 'broadcast-console mode-panorama';
+    this.shellEl.innerHTML = this.buildMarkup();
+    this.root.appendChild(this.shellEl);
+
+    // Query canvases
+    this.mainCanvas = this.q<HTMLCanvasElement>('.main-crt-canvas');
+    this.mainCtx = this.mainCanvas.getContext('2d', { alpha: false });
+    const miniA = this.q<HTMLCanvasElement>('.mini-crt-canvas[data-slot="0"]');
+    const miniB = this.q<HTMLCanvasElement>('.mini-crt-canvas[data-slot="1"]');
+    this.miniCanvases = [miniA, miniB];
+    this.miniCtxs = [
+      miniA.getContext('2d', { alpha: false }),
+      miniB.getContext('2d', { alpha: false }),
+    ];
+    this.miniCamLabels = [
+      this.q<HTMLElement>('.mini-cam-label[data-slot="0"]'),
+      this.q<HTMLElement>('.mini-cam-label[data-slot="1"]'),
+    ];
+    this.miniTimeLabels = [
+      this.q<HTMLElement>('.mini-time-label[data-slot="0"]'),
+      this.q<HTMLElement>('.mini-time-label[data-slot="1"]'),
+    ];
+    this.miniBezels = [
+      this.q<HTMLElement>('.mini-monitor-bezel[data-slot="0"]'),
+      this.q<HTMLElement>('.mini-monitor-bezel[data-slot="1"]'),
+    ];
+
+    this.camBadgeEl = this.q('.hud-cam-badge');
+    this.actTitleEl = this.q('.hud-act-title');
+    this.clockEl = this.q('.show-clock');
+    this.roomBtn = this.q('.room-btn');
+    this.gearBtn = this.q('.gear-btn');
+    this.ruleCardEl = this.q('.rule-card');
+    this.ruleTimeEl = this.q('.rule-time-fill');
+    this.guideDialog = this.q('.guide-dialog');
+    this.chatTrigger = this.q('.chat-trigger');
+
+    // Control deck
+    this.guestStripEl = this.q<HTMLDivElement>('.guest-strip');
+    this.danmakuBarEl = this.q<HTMLDivElement>('.danmaku-bar');
+    this.danmakuBtns = Array.from(
+      this.danmakuBarEl.querySelectorAll<HTMLButtonElement>('.danmaku-pill')
+    );
+    this.minusBtn = this.q<HTMLButtonElement>('.arcade-btn.btn-minus');
+    this.plusBtn = this.q<HTMLButtonElement>('.arcade-btn.btn-plus');
+    this.minusLabelEl = this.q<HTMLElement>('.btn-minus .arcade-verb');
+    this.plusLabelEl = this.q<HTMLElement>('.btn-plus .arcade-verb');
+    this.onAirLampEl = this.q<HTMLElement>('.on-air-lamp');
+    this.vuNeedleLeft = this.q<SVGLineElement>('.vu-needle-l');
+    this.vuNeedleRight = this.q<SVGLineElement>('.vu-needle-r');
+    this.camCheckItems = {
+      1: this.q<HTMLElement>('.cam-check-item[data-cam="1"]'),
+      2: this.q<HTMLElement>('.cam-check-item[data-cam="2"]'),
+      3: this.q<HTMLElement>('.cam-check-item[data-cam="3"]'),
+    };
+
+    // Popover
+    this.popoverEl = this.q<HTMLDivElement>('.studio-popover');
+    this.popoverTabs = {
+      studio: this.q('.pop-tab[data-tab="studio"]'),
+      room: this.q<HTMLButtonElement>('.pop-tab[data-tab="room"]'),
+      avatar: this.q<HTMLButtonElement>('.pop-tab[data-tab="avatar"]'),
+      mode: this.q<HTMLButtonElement>('.pop-tab[data-tab="mode"]'),
+    };
+    this.popoverPanels = {
+      studio: this.q('.pop-panel[data-panel="studio"]'),
+      room: this.q<HTMLDivElement>('.pop-panel[data-panel="room"]'),
+      avatar: this.q<HTMLDivElement>('.pop-panel[data-panel="avatar"]'),
+      mode: this.q<HTMLDivElement>('.pop-panel[data-panel="mode"]'),
+    };
+    this.popoverRoomCodeEl = this.q<HTMLElement>('.pop-room-code-big');
+    this.popoverNetPillEl = this.q<HTMLElement>('.pop-net-pill');
+    this.popoverCopyBtn = this.q<HTMLButtonElement>('.pop-copy-btn');
+    this.popoverDualBtn = this.q<HTMLButtonElement>('.pop-dual-btn');
+    this.popoverJoinInput = this.q<HTMLInputElement>('.pop-join-input');
+    this.popoverJoinBtn = this.q<HTMLButtonElement>('.pop-join-btn');
+    this.popoverJoinStatusEl = this.q<HTMLElement>('.pop-join-status');
+    this.avatarColorRow = this.q<HTMLDivElement>('.av-color-row');
+    this.avatarHatRow = this.q<HTMLDivElement>('.av-hat-row');
+    this.avatarGlassesRow = this.q<HTMLDivElement>('.av-glasses-row');
+    this.avatarBadgeRow = this.q<HTMLDivElement>('.av-badge-row');
+    this.modeListEl = this.q<HTMLDivElement>('.pop-mode-list');
+    this.toastEl = this.q<HTMLDivElement>('.console-toast');
+
+    // Mount ResultModal inside console shell
+    this.resultModal = new ResultModal(this.shellEl, this.acts, this.callbacks, this.crt);
+
+    this.populateStaticPopoverControls();
+    this.bindEvents();
+    this.setupResizeObserver();
+  }
+
+  private q<T extends Element>(selector: string): T {
+    const el = this.shellEl.querySelector<T>(selector);
+    if (!el) throw new Error(`ConsoleShell missing element: ${selector}`);
+    return el;
+  }
+
+  private buildMarkup(): string {
+    return `
+      <header class="main-crt-hud">
+        <div class="hud-left-cluster">
+          <span class="hud-live-tag">● LIVE</span>
+          <span class="hud-cam-badge">CAM 1</span>
+          <span class="show-dots" aria-label="节目进度"><i></i><i></i><i></i></span>
+          <span class="hud-act-title"></span>
+        </div>
+        <time class="show-clock" aria-label="剩余直播时间">60s</time>
+        <button type="button" class="room-btn" title="复制邀请链接" aria-live="polite">ROOM ----</button>
+        <button type="button" class="gear-btn" title="导播台设置" aria-label="导播台设置" aria-expanded="false">⚙</button>
+      </header>
+
+      <!-- CRT Monitor Wall -->
+      <main class="monitor-wall">
+        <!-- Main Hero CRT Monitor -->
+        <section class="main-monitor-bezel">
+          <span class="rivet r-tl"></span>
+          <span class="rivet r-tr"></span>
+          <span class="rivet r-bl"></span>
+          <span class="rivet r-br"></span>
+          <div class="crt-screen-cavity main-cavity">
+            <canvas class="main-crt-canvas"></canvas>
+
+            <div class="camera-bug"><span class="hud-live-tag">● LIVE</span><span class="camera-name"></span></div>
+            <button type="button" class="rule-card" hidden disabled>
+              <span class="rule-print">
+                <span class="rule-tags">
+                  <b class="rule-cam"></b><b class="rule-self"></b><strong class="final-badge">×2 终局</strong>
+                </span>
+                <strong class="rule-headline"><span></span><span></span></strong>
+                <span class="rule-subline"><span></span><i> · </i><span></span></span>
+                <span class="rule-keys"><kbd class="rule-minus"></kbd><kbd class="rule-plus"></kbd></span>
+                <span class="rule-hint">点击或按任意键跳过</span>
+                <span class="rule-time" aria-hidden="true"><span class="rule-time-fill"></span></span>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Dual Secondary Preview / Replay CRT Monitors -->
+        <aside class="side-monitors">
+          <div class="mini-monitor-bezel" data-slot="0" title="副监视器 · 点击切换节目模式">
+            <span class="rivet r-tl"></span>
+            <span class="rivet r-tr"></span>
+            <span class="rivet r-bl"></span>
+            <span class="rivet r-br"></span>
+            <div class="crt-screen-cavity mini-cavity">
+              <canvas class="mini-crt-canvas" data-slot="0"></canvas>
+              <div class="mini-hud-row">
+                <span class="mini-cam-label" data-slot="0">STUDIO CAM 2</span>
+                <span class="mini-time-label" data-slot="0">23:47:18</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mini-monitor-bezel" data-slot="1" title="副监视器 · 点击切换节目模式">
+            <span class="rivet r-tl"></span>
+            <span class="rivet r-tr"></span>
+            <span class="rivet r-bl"></span>
+            <span class="rivet r-br"></span>
+            <div class="crt-screen-cavity mini-cavity">
+              <canvas class="mini-crt-canvas" data-slot="1"></canvas>
+              <div class="mini-hud-row">
+                <span class="mini-cam-label" data-slot="1">STUDIO CAM 3</span>
+                <span class="mini-time-label" data-slot="1">23:47:26</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- Weathered Metal Studio Control Deck -->
+      <section class="control-deck">
+        <div class="deck-hardware-left">
+          <div class="station-plaque">
+            <div class="plaque-logo">OTV <span class="plaque-slashes">///</span></div>
+            <div class="plaque-sub">深夜事故局</div>
+          </div>
+          <div class="tape-note-left">真夜中SP!<br/>事故直播中</div>
+        </div>
+        ${vuMeter('L')}
+        <!-- Center Arcade Bay: Massive Glowing Tactile Mechanical Buttons -->
+        <div class="deck-center">
+          <div class="arcade-housing">
+            <span class="housing-screw hs-tl"></span>
+            <span class="housing-screw hs-tr"></span>
+            <span class="housing-screw hs-bl"></span>
+            <span class="housing-screw hs-br"></span>
+
+            <button type="button" class="arcade-btn btn-minus" aria-label="减号操作">
+              <span class="arcade-collar">
+                <span class="arcade-cap">
+                  <span class="arcade-gloss"></span>
+                  <span class="arcade-glyph">−</span>
+                  <span class="arcade-verb">呼气</span>
+                </span>
+              </span>
+              <span class="arcade-key-hint">A / ←</span>
+            </button>
+
+            <button type="button" class="arcade-btn btn-plus" aria-label="加号操作">
+              <span class="arcade-collar">
+                <span class="arcade-cap">
+                  <span class="arcade-gloss"></span>
+                  <span class="arcade-glyph">+</span>
+                  <span class="arcade-verb">吸气</span>
+                </span>
+              </span>
+              <span class="arcade-key-hint">D / →</span>
+            </button>
+
+            <div class="hazard-trim" aria-hidden="true"></div>
+          </div>
+        </div>
+        ${vuMeter('R')}
+        <div class="deck-hardware-right">
+          <div class="on-air-lamp">
+            <div class="on-air-lens">ON AIR</div>
+          </div>
+          <div class="tally-leds" aria-hidden="true">
+            ${['y', 'y', 'g', 'c', 'r', 'g', 'c', 'y', 'r', 'g', 'y', 'r'].map(
+              (color) => `<span class="led-sq led-${color}"></span>`
+            ).join('')}
+          </div>
+          <div class="cam-checklist-tape">
+            <div class="cam-check-item is-active" data-cam="1"><span class="cc-dot"></span>CAM 1 <span class="cc-mark"></span></div>
+            <div class="cam-check-item" data-cam="2"><span class="cc-dot"></span>CAM 2 <span class="cc-mark"></span></div>
+            <div class="cam-check-item" data-cam="3"><span class="cc-dot"></span>CAM 3 <span class="cc-mark"></span></div>
+          </div>
+        </div>
+        <div class="quick-chat">
+          <button type="button" class="chat-trigger" aria-label="快捷弹幕" aria-expanded="false" title="快捷弹幕 (1–4)">💬</button>
+          <div class="danmaku-bar" hidden aria-label="快捷综艺弹幕">
+            ${QUICK_CHATS[1].map((text, i) => `
+              <button type="button" class="danmaku-pill" data-idx="${i}">
+                <span class="dm-key">${i + 1}</span><span class="dm-txt">${text}</span>
+              </button>`).join('')}
+          </div>
+        </div>
+      </section>
+
+      <section class="lobby-card" aria-labelledby="show-title" hidden>
+        <div class="title-badge">● ON AIR! — 60s OF DISASTER</div>
+        <h1 id="show-title"><small>《</small>事故<span>直播中！</span><small>》</small></h1>
+        <p>4 人联机 · 2 个按钮 · 60 秒连翻 3 场车</p>
+        <ol class="lobby-steps" aria-label="三场节目">
+          ${GUIDE_ACTS.map(act => `
+            <li><b>${act.number} ${act.icon}</b> <span>${act.step}</span></li>`).join('')}
+        </ol>
+        <div class="lobby-actions">
+          <button class="start-show" type="button">🎬 一键开播 <span>AI 秒补位</span></button>
+          <button class="friend-room" type="button" data-open="room">开好友房</button>
+        </div>
+        <nav class="lobby-links" aria-label="导播台工具">
+          <button type="button" data-guide aria-haspopup="dialog">怎么玩</button>·
+          <button type="button" data-leaderboard>排行榜</button>·
+          <button type="button" data-open="avatar">换装</button>·
+          <button type="button" data-mute>🔊 音效</button>
+        </nav>
+      </section>
+
+      <dialog class="guide-dialog" aria-labelledby="guide-title">
+        <div class="guide-sheet">
+          <header>
+            <span class="hud-live-tag">● ON AIR</span>
+            <h2 id="guide-title">怎么玩</h2>
+            <button type="button" class="guide-close" aria-label="关闭玩法说明" autofocus>×</button>
+          </header>
+          <div class="guide-acts">
+            ${GUIDE_ACTS.map(act => `
+              <article class="guide-act">
+                <div class="guide-art" aria-hidden="true">
+                  ${act.art.map(key => `<img class="art-${key}" src="${ASSET_FILES[key]}" alt="" loading="lazy" draggable="false">`).join('')}
+                </div>
+                <h3><b class="rule-cam">CAM ${act.id}</b> <span>${act.icon} ${act.title}</span></h3>
+                <p>${act.rule}</p>
+                <div class="rule-keys"><kbd class="rule-minus">${act.minus}</kbd><kbd class="rule-plus">${act.plus}</kbd></div>
+              </article>`).join('')}
+          </div>
+          <button type="button" class="guide-confirm">知道了！一键开播</button>
+        </div>
+      </dialog>
+
+      <!-- Non-Blocking Broadcast Control Popover -->
+      <div class="studio-popover" role="dialog" aria-label="导播台设置" aria-hidden="true">
+        <div class="pop-header">
+          <div class="pop-tabs">
+            <button type="button" class="pop-tab" data-tab="studio">导播台</button>
+            <button type="button" class="pop-tab" data-tab="room">好友房</button>
+            <button type="button" class="pop-tab" data-tab="avatar">换装</button>
+            <button type="button" class="pop-tab" data-tab="mode">模式</button>
+          </div>
+          <button type="button" class="pop-close-btn" aria-label="关闭设置">✕</button>
+        </div>
+
+        <div class="pop-panel" data-panel="studio">
+          <div class="studio-menu">
+            <button type="button" class="pop-action-btn" data-guide aria-haspopup="dialog">怎么玩</button>
+            <button type="button" class="pop-action-btn" data-dual>双窗测联机</button>
+            <button type="button" class="pop-action-btn" data-open="avatar">换装</button>
+            <button type="button" class="pop-action-btn" data-open="mode">模式切换<small>60s 三连 / 单幕</small></button>
+            <button type="button" class="pop-action-btn" data-mute>🔊 音效开</button>
+            <button type="button" class="pop-action-btn" data-leaderboard>查看排行榜</button>
+            <button type="button" class="pop-action-btn return-lobby">回到导播台</button>
+          </div>
+        </div>
+
+        <div class="pop-panel" data-panel="room">
+          <div class="pop-room-banner">
+            <div>
+              <div class="pop-micro-label">当前演播室房间码</div>
+              <div class="pop-room-code-big">----</div>
+            </div>
+            <span class="pop-net-pill">LOCAL</span>
+          </div>
+          <div class="guest-strip" aria-label="演播室席位"></div>
+          <div class="pop-btn-row">
+            <button type="button" class="pop-action-btn is-primary pop-copy-btn">🔗 复制邀请链接</button>
+            <button type="button" class="pop-action-btn pop-dual-btn">双窗测联机</button>
+          </div>
+          <div class="pop-join-box">
+            <label class="pop-micro-label" for="join-room-input">输入好友房间码加入（4–8 位）</label>
+            <div class="pop-join-row">
+              <input id="join-room-input" class="pop-join-input" type="text" maxlength="8" placeholder="例如 A1B2" autocomplete="off" spellcheck="false" />
+              <button type="button" class="pop-join-btn">加入演播室</button>
+            </div>
+            <div class="pop-join-status"></div>
+          </div>
+        </div>
+
+        <div class="pop-panel" data-panel="avatar">
+          <div class="av-group">
+            <div class="pop-micro-label">嘉宾代表色</div>
+            <div class="av-color-row"></div>
+          </div>
+          <div class="av-group">
+            <div class="pop-micro-label">头饰</div>
+            <div class="av-hat-row"></div>
+          </div>
+          <div class="av-group">
+            <div class="pop-micro-label">眼镜特效</div>
+            <div class="av-glasses-row"></div>
+          </div>
+          <div class="av-group">
+            <div class="pop-micro-label">席位徽章</div>
+            <div class="av-badge-row"></div>
+          </div>
+        </div>
+
+        <div class="pop-panel" data-panel="mode">
+          <div class="pop-micro-label">选择模式，立即开播</div>
+          <div class="pop-mode-list"></div>
+        </div>
+      </div>
+
+      <!-- Transient Toast -->
+      <div class="console-toast" role="status" aria-live="polite"></div>
+    `;
+  }
+
+  private populateStaticPopoverControls(): void {
+    this.avatarColorRow.innerHTML = AVATAR_SWATCHES.map(
+      (c) =>
+        `<button type="button" class="av-swatch-btn" data-color="${c.idx}" title="${c.name}" aria-label="${c.name}" style="--sw:${c.hex}"></button>`
+    ).join('');
+
+    this.avatarHatRow.innerHTML = HAT_OPTIONS.map(
+      (h) =>
+        `<button type="button" class="av-chip-btn" data-hat="${h.id}">${h.icon} ${h.label}</button>`
+    ).join('');
+
+    this.avatarGlassesRow.innerHTML = GLASSES_OPTIONS.map(
+      (g) =>
+        `<button type="button" class="av-chip-btn" data-glasses="${g.id}">${g.icon} ${g.label}</button>`
+    ).join('');
+
+    this.avatarBadgeRow.innerHTML = BADGE_OPTIONS.map(
+      (b) =>
+        `<button type="button" class="av-chip-btn" data-badge="${b.id}">${b.icon} ${b.label}</button>`
+    ).join('');
+
+    this.modeListEl.innerHTML = MODE_OPTIONS.map(
+      (m) => `
+        <button type="button" class="pop-mode-card" data-mode="${m.id}">
+          <span class="pop-mode-title">${m.title}</span>
+          <span class="pop-mode-desc">${m.desc}</span>
+        </button>
+      `
+    ).join('');
+  }
+
+  private bindEvents(): void {
+    const { signal } = this.listeners;
+    const bindArcade = (btn: HTMLButtonElement, dir: ActionDir) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (e.button !== 0) return;
+        if (this.lastSnapshot?.phase === 'rule_card') return this.skipRuleCard();
+        if (!this.canPlay()) return;
+        try {
+          btn.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Window release listeners also cover webviews without pointer capture.
+        }
+        this.press(e.pointerId, dir);
+      });
+      btn.addEventListener('lostpointercapture', (e) => this.release(e.pointerId));
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+      // Native keyboard / assistive activation has no pointerdown.
+      btn.addEventListener('click', (e) => {
+        if (e.detail !== 0) return;
+        if (this.lastSnapshot?.phase === 'rule_card') return this.skipRuleCard();
+        if (this.canPlay()) this.callbacks.onInput(dir);
+      });
+    };
+    bindArcade(this.minusBtn, -1);
+    bindArcade(this.plusBtn, 1);
+
+    window.addEventListener('pointerup', e => this.release(e.pointerId), { capture: true, signal });
+    window.addEventListener('pointercancel', e => this.release(e.pointerId), { capture: true, signal });
+    window.addEventListener('keydown', e => this.handleKeyDown(e), { signal });
+    window.addEventListener('keyup', e => this.release(e.code || e.key.toLowerCase()), { signal });
+    window.addEventListener('blur', () => this.clearHolds(), { signal });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clearHolds();
+    }, { signal });
+    window.addEventListener('pointerdown', (e) => {
+      if (!(e.target instanceof Element)) return;
+      if (!e.target.closest('.quick-chat')) this.setChatOpen(false);
+      if (this.popoverOpen && !e.target.closest('.studio-popover, .gear-btn, [data-open], .mini-monitor-bezel')) {
+        this.setPopoverOpen(false);
+      }
+    }, { capture: true, signal });
+
+    this.q<HTMLButtonElement>('.start-show').addEventListener('click', () => this.startShow());
+    this.ruleCardEl.addEventListener('click', () => this.skipRuleCard());
+    this.shellEl.querySelectorAll('[data-guide]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!this.lastSnapshot || this.lastSnapshot.isPreview || this.guideDialog.open) return;
+        if (this.popoverOpen) this.gearBtn.focus({ preventScroll: true });
+        this.setPopoverOpen(false);
+        this.setChatOpen(false);
+        this.clearHolds();
+        this.guideDialog.showModal();
+        this.q('.guide-acts').scrollTop = 0;
+      });
+    });
+    this.q('.guide-close').addEventListener('click', () => this.guideDialog.close());
+    this.guideDialog.addEventListener('click', e => {
+      if (e.target === this.guideDialog) this.guideDialog.close();
+    });
+    this.q('.guide-confirm').addEventListener('click', () => {
+      this.guideDialog.close();
+      if (this.lastSnapshot?.phase === 'lobby') this.startShow();
+    });
+    this.chatTrigger.addEventListener('click', () => this.setChatOpen(!!this.danmakuBarEl.hidden));
+    this.danmakuBtns.forEach((btn, index) => btn.addEventListener('click', () => this.sendChat(index)));
+    this.roomBtn.addEventListener('click', () => void this.handleCopyInvite());
+    this.gearBtn.addEventListener('click', () => this.togglePopover('studio'));
+    this.shellEl.querySelectorAll<HTMLButtonElement>('[data-open]').forEach(btn => {
+      btn.addEventListener('click', () => this.togglePopover(btn.dataset.open as PopoverTab));
+    });
+    this.shellEl.querySelectorAll('[data-mute]').forEach(btn => {
+      btn.addEventListener('click', () => this.callbacks.onToggleMute());
+    });
+    this.shellEl.querySelectorAll('[data-leaderboard]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const snapshot = this.lastSnapshot;
+        if (!snapshot || snapshot.isPreview) return;
+        this.setPopoverOpen(false);
+        this.setChatOpen(false);
+        this.clearHolds();
+        this.resultModal.openLeaderboard(snapshot);
+      });
+    });
+    this.q<HTMLButtonElement>('.return-lobby').addEventListener('click', () => {
+      this.setPopoverOpen(false);
+      if (this.lastSnapshot?.phase === 'lobby') return;
+      if (!this.lastSnapshot?.isHost) {
+        this.showToast('直播中仅房主可返回导播台');
+        return;
+      }
+      this.callbacks.onReturnToLobby?.();
+    });
+    this.q<HTMLButtonElement>('[data-dual]').addEventListener('click', () => this.callbacks.onOpenDualTest());
+    this.miniBezels.forEach(bezel => bezel.addEventListener('click', () => {
+      if (this.lastSnapshot?.phase === 'lobby') this.togglePopover('mode');
+    }));
+
+    // Popover close & tabs
+    this.q<HTMLButtonElement>('.pop-close-btn').addEventListener('click', () =>
+      this.setPopoverOpen(false)
+    );
+    (Object.keys(this.popoverTabs) as PopoverTab[]).forEach((tab) => {
+      this.popoverTabs[tab].addEventListener('click', () => this.setPopoverTab(tab));
+    });
+
+    // Room popover actions
+    this.popoverCopyBtn.addEventListener('click', () => void this.handleCopyInvite());
+    this.popoverDualBtn.addEventListener('click', () => this.callbacks.onOpenDualTest());
+    const doJoin = async () => {
+      const code = this.popoverJoinInput.value.trim().toUpperCase();
+      if (this.popoverJoinBtn.disabled) return;
+      if (!/^[A-Z0-9_-]{4,8}$/.test(code)) {
+        this.popoverJoinStatusEl.textContent = '请输入 4–8 位房间码';
+        return;
+      }
+      this.popoverJoinBtn.disabled = true;
+      this.popoverJoinStatusEl.textContent = `正在接入演播室 ${code}`;
+      try {
+        await this.callbacks.onJoinRoom(code);
+        this.popoverJoinStatusEl.textContent = `✅ 已接入房间 ${code}`;
+        this.popoverJoinInput.value = '';
+        this.showToast(`📡 已进入房间 ${code}`);
+        if (this.activePopoverTab === 'room') this.setPopoverOpen(false);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '房间连接失败';
+        this.popoverJoinStatusEl.textContent = `⚠ ${msg}`;
+      } finally {
+        this.popoverJoinBtn.disabled = false;
+      }
+    };
+    this.popoverJoinBtn.addEventListener('click', () => void doJoin());
+    this.popoverJoinInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        void doJoin();
+      }
+    });
+
+    // Avatar customizer delegated clicks
+    this.avatarColorRow.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.av-swatch-btn');
+      if (!btn) return;
+      const idx = Number(btn.dataset.color);
+      if (!Number.isNaN(idx)) {
+        this.callbacks.onUpdateAvatar({ colorIndex: idx });
+      }
+    });
+    this.avatarHatRow.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.av-chip-btn');
+      if (!btn?.dataset.hat) return;
+      this.callbacks.onUpdateAvatar({ hatId: btn.dataset.hat as AvatarStyle['hatId'] });
+    });
+    this.avatarGlassesRow.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.av-chip-btn');
+      if (!btn?.dataset.glasses) return;
+      this.callbacks.onUpdateAvatar({
+        glassesId: btn.dataset.glasses as AvatarStyle['glassesId'],
+      });
+    });
+    this.avatarBadgeRow.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.av-chip-btn');
+      if (!btn?.dataset.badge) return;
+      this.callbacks.onUpdateAvatar({ badgeId: btn.dataset.badge as AvatarStyle['badgeId'] });
+    });
+
+    // Mode switcher delegated clicks
+    this.modeListEl.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.pop-mode-card');
+      if (!btn?.dataset.mode) return;
+      const mode = btn.dataset.mode as GameMode;
+      this.setPopoverOpen(false);
+      if (this.lastSnapshot?.phase === 'lobby') this.callbacks.onStartShow?.(mode);
+      else this.callbacks.onReplay(mode);
+    });
+  }
+
+  private startShow(): void {
+    if (this.lastSnapshot?.phase !== 'lobby' || this.lastSnapshot.isPreview) return;
+    this.setPopoverOpen(false);
+    this.callbacks.onStartShow?.('medley');
+  }
+
+  private canPlay(): boolean {
+    return this.lastSnapshot?.phase === 'playing' && !this.lastSnapshot.isPreview
+      && !this.guideDialog.open && !this.resultModal.leaderboardOpen && !document.hidden;
+  }
+
+  private skipRuleCard(): void {
+    if (this.lastSnapshot?.phase !== 'rule_card' || this.ruleCardEl.disabled || this.ruleCardEl.hidden
+      || this.guideDialog.open || this.resultModal.leaderboardOpen || this.popoverOpen || document.hidden) return;
+    this.callbacks.onSkipRuleCard?.();
+  }
+
+  private press(source: number | string, dir: ActionDir): void {
+    if (this.holds.has(source)) return;
+    this.holds.set(source, dir);
+    this.callbacks.onInput(dir);
+    this.syncHolds();
+  }
+
+  private release(source: number | string): void {
+    if (this.holds.delete(source)) this.syncHolds();
+  }
+
+  private syncHolds(): void {
+    let next: HoldDir = 0;
+    let minus = false;
+    let plus = false;
+    for (const dir of this.holds.values()) {
+      next = dir;
+      if (dir === -1) minus = true;
+      else plus = true;
+    }
+    this.minusBtn.classList.toggle('is-held', minus);
+    this.plusBtn.classList.toggle('is-held', plus);
+    this.callbacks.onHoldChange?.(next);
+  }
+
+  private clearHolds(): void {
+    for (const [source, dir] of this.holds) {
+      if (typeof source !== 'number') continue;
+      const btn = dir === -1 ? this.minusBtn : this.plusBtn;
+      if (btn.hasPointerCapture?.(source)) btn.releasePointerCapture(source);
+    }
+    this.holds.clear();
+    this.syncHolds();
+    this.minusBtn.classList.remove('is-pressed');
+    this.plusBtn.classList.remove('is-pressed');
+  }
+
+  private setChatOpen(open: boolean): void {
+    if (open && !this.canPlay()) return;
+    if (this.danmakuBarEl.hidden === !open) return;
+    if (open) this.setPopoverOpen(false);
+    this.danmakuBarEl.hidden = !open;
+    this.chatTrigger.setAttribute('aria-expanded', String(open));
+  }
+
+  private sendChat(index: number): void {
+    if (!this.canPlay() || !this.lastSnapshot) return;
+    this.callbacks.onQuickChat(QUICK_CHATS[this.lastSnapshot.activeAct][index]);
+    this.setChatOpen(false);
+  }
+
+  private async handleCopyInvite(): Promise<void> {
+    try {
+      await this.callbacks.onCopyInvite();
+      if (this.listeners.signal.aborted) return;
+      this.roomBtn.textContent = '已复制!';
+      this.roomBtn.classList.add('is-copied');
+      this.popoverCopyBtn.textContent = '已复制!';
+      window.clearTimeout(this.copyTimer);
+      this.copyTimer = window.setTimeout(() => {
+        this.roomBtn.textContent = `ROOM ${this.lastRoomCode || 'LIVE'}`;
+        this.roomBtn.classList.remove('is-copied');
+        this.popoverCopyBtn.textContent = '🔗 复制邀请链接';
+      }, 1400);
+    } catch {
+      this.showToast(`请分享房间码 ${this.lastRoomCode}`);
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    const snapshot = this.lastSnapshot;
+    if (!snapshot || snapshot.isPreview || this.resultModal.leaderboardOpen) return;
+    if (e.key === 'Escape') {
+      if (this.guideDialog.open) return; // Native dialog cancel restores focus.
+      this.setChatOpen(false);
+      this.setPopoverOpen(false);
+      return;
+    }
+    const target = e.target;
+    if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.code === 'KeyM') {
+      if (!e.repeat) this.callbacks.onToggleMute();
+      return;
+    }
+    if (this.guideDialog.open) return;
+    const activate = e.code === 'Space' || e.key === ' ' || e.key === 'Enter' || e.code === 'Enter';
+    if (snapshot.phase === 'lobby' && !this.popoverOpen && activate) {
+      // Preserve native activation when tabbing through the secondary controls.
+      if (target instanceof HTMLButtonElement && !target.matches('.start-show')) return;
+      e.preventDefault();
+      if (!e.repeat) this.startShow();
+      return;
+    }
+    const key = e.code || e.key.toLowerCase();
+    const dir = key === 'KeyA' || key === 'ArrowLeft' || key === 'a' || key === 'arrowleft' ? -1
+      : key === 'KeyD' || key === 'ArrowRight' || key === 'd' || key === 'arrowright' ? 1 : 0;
+    if (snapshot.phase === 'rule_card' && !this.popoverOpen) {
+      if (activate && target instanceof HTMLButtonElement && target.matches('.gear-btn, .room-btn')) return;
+      if (activate || dir || e.key.length === 1 || key === 'Minus' || key === 'Equal' ||
+          key === 'NumpadAdd' || key === 'NumpadSubtract' || key === 'NumpadEnter') {
+        e.preventDefault();
+        if (!e.repeat) this.skipRuleCard();
+      }
+      return;
+    }
+    if (!this.canPlay()) return;
+    const digit = /^(?:Digit|Numpad)?([1-4])$/.exec(key);
+    if (digit) {
+      e.preventDefault();
+      if (!e.repeat) this.sendChat(Number(digit[1]) - 1);
+      return;
+    }
+    if (this.popoverOpen) return;
+    if (!dir) return;
+    e.preventDefault();
+    if (!e.repeat) this.press(key, dir);
+  }
+
+  private togglePopover(tab: PopoverTab): void {
+    if (this.lastSnapshot?.isPreview) return;
+    if (this.popoverOpen && this.activePopoverTab === tab) {
+      this.setPopoverOpen(false);
+    } else {
+      this.setPopoverTab(tab);
+      this.setPopoverOpen(true);
+    }
+  }
+
+  private setPopoverOpen(open: boolean): void {
+    if (open) {
+      this.clearHolds();
+      this.setChatOpen(false);
+    }
+    this.popoverOpen = open;
+    this.popoverEl.inert = !open;
+    this.gearBtn.setAttribute('aria-expanded', String(open));
+    this.popoverEl.classList.toggle('is-open', open);
+    this.popoverEl.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (open) {
+      this.popoverJoinStatusEl.textContent = '';
+    }
+  }
+
+  private setPopoverTab(tab: PopoverTab): void {
+    this.activePopoverTab = tab;
+    (Object.keys(this.popoverTabs) as PopoverTab[]).forEach((k) => {
+      this.popoverTabs[k].classList.toggle('is-active', k === tab);
+      this.popoverPanels[k].classList.toggle('is-active', k === tab);
+    });
+  }
+
+  private showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.add('is-visible');
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('is-visible');
+      this.toastTimer = null;
+    }, 2200);
+  }
+
+  // Measure before painting. A ResizeObserver that writes width/height after
+  // the frame would clear a live canvas (and erase frozen highlights).
+  private readonly sizes = new WeakMap<HTMLCanvasElement, { w: number; h: number; dpr: number }>();
+  private frozenFrame = '';
+
+  private setupResizeObserver(): void {
+    const dirty = () => { this.sizeDirty = true; };
+    window.addEventListener('resize', dirty, { signal: this.listeners.signal });
+    if (typeof ResizeObserver === 'undefined') return;
+    this.resizeObserver = new ResizeObserver(dirty);
+    for (const canvas of [this.mainCanvas, ...this.miniCanvases]) {
+      this.resizeObserver.observe(canvas);
+    }
+  }
+
+  private syncCanvasSize(canvas: HTMLCanvasElement, maxDpr: number) {
+    const cached = this.sizes.get(canvas);
+    if (cached && !this.sizeDirty) return cached;
+    const { width: w, height: h } = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const pxW = Math.max(1, Math.round(w * dpr));
+    const pxH = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== pxW || canvas.height !== pxH) {
+      if (canvas.width !== pxW) canvas.width = pxW;
+      if (canvas.height !== pxH) canvas.height = pxH;
+      const slot = this.miniCanvases.indexOf(canvas);
+      if (slot >= 0) {
+        this.miniCache[slot].renderedHighlightRef = undefined;
+        this.miniCache[slot].lastRenderMs = 0;
+      } else {
+        this.frozenFrame = '';
+      }
+    }
+    const size = { w, h, dpr };
+    this.sizes.set(canvas, size);
+    return size;
+  }
+
+  /**
+   * Triggers visual push-down mechanical press, halogen backlight flare, and VU needle kick!
+   */
+  public triggerButtonFlash(dir: ActionDir): void {
+    const btn = dir === -1 ? this.minusBtn : this.plusBtn;
+    btn.classList.add('is-pressed');
+    const now = performance.now();
+    if (now - this.lastVuKickMs > 40) {
+      this.lastVuKickMs = now;
+      this.vuKick = Math.min(1, this.vuKick + 0.42);
+    }
+
+    const existing = this.buttonFlashTimers[dir];
+    if (existing !== null) {
+      window.clearTimeout(existing);
+    }
+    this.buttonFlashTimers[dir] = window.setTimeout(() => {
+      btn.classList.remove('is-pressed');
+      this.buttonFlashTimers[dir] = null;
+    }, 125);
+  }
+
+  public update(
+    snapshot: ShowSnapshot,
+    hud: ActHudInfo,
+    assets: AssetBundle,
+    dtMs: number
+  ): void {
+    const previous = this.lastSnapshot;
+    this.lastSnapshot = snapshot;
+    const dt = Math.max(1, Math.min(dtMs, 100));
+    this.clockSecAccum += dt * 0.001;
+    const nowMs = Date.now();
+    const act = this.acts[snapshot.activeAct];
+    const { phase, phaseElapsedMs: elapsed, phaseDurationMs: duration, isPreview } = snapshot;
+    const changed = previous?.phase !== phase || previous.activeAct !== snapshot.activeAct ||
+      previous.matchId !== snapshot.matchId || previous.isPreview !== isPreview ||
+      previous.mode !== snapshot.mode;
+    const focused = !isPreview && (phase === 'zoom_in' || phase === 'rule_card' || phase === 'playing'
+      || (phase === 'switching' && elapsed >= ZOOM_OUT_MS));
+
+    if (changed) {
+      this.shellEl.dataset.phase = phase;
+      this.shellEl.classList.toggle('is-preview', isPreview);
+      this.shellEl.inert = isPreview;
+      this.q<HTMLElement>('.lobby-card').hidden = isPreview || phase !== 'lobby';
+      this.q<HTMLElement>('.control-deck').inert = isPreview || (phase !== 'playing' && phase !== 'rule_card');
+      if (this.guideDialog.open && (isPreview || phase === 'result' || phase === 'lobby' || previous?.phase === 'lobby')) {
+        this.guideDialog.close();
+      }
+      this.setPopoverOpen(false);
+      this.setChatOpen(false);
+      this.resultModal.closeLeaderboard();
+      // Also covers a background tab that skipped the intervening phases.
+      this.clearHolds();
+      this.syncActChrome(snapshot, act);
+      this.sizeDirty = true;
+      for (const cache of this.miniCache) cache.lastRenderMs = 0;
+    }
+
+    if (changed || previous?.ruleCard?.selfTag !== snapshot.ruleCard?.selfTag) this.syncRuleCard(snapshot);
+    if (phase === 'rule_card' && snapshot.ruleCard && !isPreview) {
+      const locked = elapsed < (snapshot.ruleCard.skipReadyMs ?? RULE_SKIP_READY_MS);
+      if (this.ruleCardEl.disabled !== locked) this.ruleCardEl.disabled = locked;
+      this.ruleTimeEl.style.transform = `scaleX(${Math.max(0, 1 - elapsed / duration)})`;
+    }
+
+    if (focused !== this.focused) {
+      this.focused = focused;
+      // Late joiners have only the remaining portion of this shot to travel.
+      const remaining = focused ? duration - elapsed : ZOOM_OUT_MS - elapsed;
+      const cutting = phase === 'switching' || phase === 'zoom_in' || phase === 'result';
+      const travel = cutting ? Math.max(0, Math.min(520, remaining)) : phase === 'lobby' ? 420 : 0;
+      this.shellEl.style.setProperty('--travel', `${travel}ms`);
+      this.shellEl.classList.toggle('mode-focused', focused);
+      this.shellEl.classList.toggle('mode-panorama', !focused);
+      this.sizeDirty = true;
+    }
+    if (phase === 'zoom_in' || phase === 'switching' || (phase === 'result' && elapsed < ZOOM_OUT_MS)) {
+      this.sizeDirty = true;
+    }
+
+    this.updateLiveHud(snapshot, hud, dt);
+    if (!isPreview) this.syncMetaUi(snapshot);
+    this.renderMainMonitor(snapshot, hud, act, assets, dt, nowMs);
+    if (!focused) this.renderMiniMonitors(snapshot, assets, dt, nowMs);
+    this.sizeDirty = false;
+    this.resultModal.update(snapshot, assets);
+  }
+
+  private syncRuleCard(snapshot: ShowSnapshot): void {
+    const card = snapshot.ruleCard;
+    this.ruleCardEl.hidden = snapshot.isPreview || snapshot.phase !== 'rule_card' || !card;
+    if (!card || this.ruleCardEl.hidden) return;
+    this.ruleCardEl.style.setProperty('--entry-offset', `-${snapshot.phaseElapsedMs}ms`);
+    this.ruleCardEl.dataset.act = String(card.actId);
+    this.q('.rule-card .rule-cam').textContent = `CAM ${card.actId}`;
+    this.q('.rule-self').textContent = card.selfTag.replace(' · ×2 终局', '');
+    this.q<HTMLElement>('.final-badge').hidden = !card.isFinalX2;
+    const split = card.headline.indexOf('，') + 1;
+    this.q('.rule-headline span:first-child').textContent = card.headline.slice(0, split);
+    this.q('.rule-headline span:last-child').textContent = card.headline.slice(split);
+    const [action, consequence] = card.subline.split(' · ');
+    this.q('.rule-subline span:first-child').textContent = action;
+    this.q('.rule-subline span:last-child').textContent = consequence;
+    this.q('.rule-card .rule-minus').textContent = `− ${card.minusVerb}`;
+    this.q('.rule-card .rule-plus').textContent = card.plusVerb.startsWith('长按')
+      ? `长按 + ${card.plusVerb.slice(2)}` : `+ ${card.plusVerb}`;
+  }
+
+  private syncActChrome(snapshot: ShowSnapshot, actMod: ActModule): void {
+    this.q('.camera-name').textContent = actMod.camLabel || `STUDIO CAM ${snapshot.activeAct}`;
+    this.camBadgeEl.textContent = `CAM ${snapshot.activeAct}`;
+    this.actTitleEl.textContent = DIRECTIVES[snapshot.activeAct];
+    const single = snapshot.mode !== 'medley';
+    this.shellEl.querySelectorAll<HTMLElement>('.show-dots i').forEach((dot, index) => {
+      dot.hidden = single && index !== 0;
+      dot.classList.toggle('current', single || index + 1 === snapshot.activeAct);
+    });
+
+    // Some acts include the symbol in their label. It already has a dedicated lens.
+    this.minusLabelEl.textContent = actMod.minusLabel.replace(/\s*[−-]$/, '');
+    this.plusLabelEl.textContent = actMod.plusLabel.replace(/\s*\+$/, '');
+    this.minusBtn.setAttribute('aria-label', this.minusLabelEl.textContent);
+    this.plusBtn.setAttribute('aria-label', this.plusLabelEl.textContent);
+
+    // Update 4 quick-danmaku pills
+    QUICK_CHATS[snapshot.activeAct].forEach((text, i) => {
+      const btn = this.danmakuBtns[i];
+      if (!btn) return;
+      btn.dataset.text = text;
+      const txtEl = btn.querySelector('.dm-txt');
+      if (txtEl) txtEl.textContent = text;
+    });
+
+    // Update CAM checklist tape
+    ([1, 2, 3] as ActId[]).forEach((id) => {
+      const item = this.camCheckItems[id];
+      const isCurrent = id === snapshot.activeAct;
+      const isDone =
+        (snapshot.mode === 'medley' && id < snapshot.activeAct) ||
+        (snapshot.phase === 'result' && (snapshot.mode === 'medley' || isCurrent));
+      item.classList.toggle('is-active', isCurrent);
+      item.classList.toggle('is-done', isDone);
+      const mark = item.querySelector('.cc-mark');
+      if (mark) mark.textContent = isDone ? '✓' : isCurrent ? '●' : '';
+    });
+
+    // Highlight active mode card in popover
+    this.modeListEl.querySelectorAll<HTMLButtonElement>('.pop-mode-card').forEach((card) => {
+      card.classList.toggle('is-selected', card.dataset.mode === snapshot.mode);
+    });
+  }
+
+  private updateLiveHud(snapshot: ShowSnapshot, hud: ActHudInfo, dtMs: number): void {
+    const seconds = snapshot.showRemainingSec;
+    const clock = `${seconds}s`;
+    if (this.clockEl.textContent !== clock) this.clockEl.textContent = clock;
+    this.clockEl.classList.toggle('is-urgent', seconds <= 10 && snapshot.phase === 'playing');
+
+    // In-world gauges and status text belong to the act. Feed only the hardware here.
+    const ratio = Math.max(0, Math.min(1, hud.meterRatio));
+    this.onAirLampEl.classList.toggle('is-danger', hud.danger || hud.rescueOnly);
+    this.onAirLampEl.classList.toggle('is-switching', snapshot.phase === 'switching');
+
+    // Animate analog VU needles smoothly with meter tension + button press spikes
+    const dtSec = dtMs * 0.001;
+    this.vuKick = Math.max(0, this.vuKick - dtSec * 3.2);
+    const waveL = Math.sin(this.clockSecAccum * 11.3) * 0.09 + Math.sin(this.clockSecAccum * 23.1) * 0.04;
+    const waveR = Math.cos(this.clockSecAccum * 9.7) * 0.09 + Math.sin(this.clockSecAccum * 19.4) * 0.05;
+    const targetL = Math.max(0.06, Math.min(1, 0.14 + ratio * 0.62 + this.vuKick * 0.42 + (hud.danger ? 0.16 : 0) + waveL));
+    const targetR = Math.max(0.06, Math.min(1, 0.12 + ratio * 0.58 + this.vuKick * 0.36 + (hud.danger ? 0.18 : 0) + waveR));
+    const smooth = 1 - Math.exp(-dtSec * 14);
+    this.vuLevelL += (targetL - this.vuLevelL) * smooth;
+    this.vuLevelR += (targetR - this.vuLevelR) * smooth;
+
+    const degL = -50 + this.vuLevelL * 100;
+    const degR = -50 + this.vuLevelR * 100;
+    this.vuNeedleLeft.style.transform = `rotate(${degL.toFixed(1)}deg)`;
+    this.vuNeedleRight.style.transform = `rotate(${degR.toFixed(1)}deg)`;
+    if (this.focused) return;
+    const frameSec = Math.floor((snapshot.phase === 'lobby' ? snapshot.phaseElapsedMs : snapshot.matchElapsedMs) / 1000);
+    this.miniTimeLabels.forEach((label, i) => {
+      const sec = (47 * 60 + 18 + frameSec + i * 8) % 3600;
+      const time = `23:${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      if (label.textContent !== time) label.textContent = time;
+    });
+  }
+
+  private syncMetaUi(snapshot: ShowSnapshot): void {
+    // Room code
+    if (this.lastRoomCode !== snapshot.roomCode) {
+      this.lastRoomCode = snapshot.roomCode;
+      const codeDisp = snapshot.roomCode || 'LIVE';
+      this.roomBtn.textContent = `ROOM ${codeDisp}`;
+      this.popoverRoomCodeEl.textContent = codeDisp;
+    }
+    if (this.lastMuted !== snapshot.muted) {
+      this.lastMuted = snapshot.muted;
+      this.shellEl.querySelectorAll('[data-mute]').forEach(btn => {
+        const status = snapshot.muted ? '关' : '开';
+        btn.textContent = `${snapshot.muted ? '🔇' : '🔊'} 音效${this.popoverEl.contains(btn) ? status : ''}`;
+        btn.setAttribute('aria-pressed', String(!snapshot.muted));
+      });
+    }
+
+    if (!this.popoverOpen) return;
+    const network = snapshot.isOnline ? '● ONLINE SYNC' : '● LOCAL STUDIO';
+    if (this.popoverNetPillEl.textContent !== network) {
+      this.popoverNetPillEl.textContent = network;
+      this.popoverNetPillEl.classList.toggle('is-online', snapshot.isOnline);
+    }
+
+    // P1-P4 Guest cards (re-render only when scores/names/avatars/roles change)
+    const seatsSig = snapshot.seats
+      .map(
+        (s) =>
+          `${s.seatId}:${s.name}:${s.isBot ? 1 : 0}:${Math.round(s.score)}:${s.color}:${s.symbol}:${s.avatar.hatId}:${s.avatar.glassesId}`
+      )
+      .join('|') + `|me:${snapshot.mySeatId}`;
+
+    if (seatsSig !== this.lastSeatsSig) {
+      this.lastSeatsSig = seatsSig;
+      this.renderGuestStrip(snapshot.seats, snapshot.mySeatId);
+    }
+
+    // Sync avatar customizer active buttons for mySeat
+    const mySeat = snapshot.seats.find((s) => s.seatId === snapshot.mySeatId);
+    if (mySeat) {
+      const av = mySeat.avatar;
+      const avSig = `${av.colorIndex}:${av.hatId}:${av.glassesId}:${av.badgeId}`;
+      if (avSig !== this.lastAvatarSig) {
+        this.lastAvatarSig = avSig;
+        this.avatarColorRow.querySelectorAll<HTMLButtonElement>('.av-swatch-btn').forEach((b) => {
+          b.classList.toggle('is-selected', Number(b.dataset.color) === av.colorIndex);
+        });
+        this.avatarHatRow.querySelectorAll<HTMLButtonElement>('.av-chip-btn').forEach((b) => {
+          b.classList.toggle('is-selected', b.dataset.hat === av.hatId);
+        });
+        this.avatarGlassesRow.querySelectorAll<HTMLButtonElement>('.av-chip-btn').forEach((b) => {
+          b.classList.toggle('is-selected', b.dataset.glasses === av.glassesId);
+        });
+        this.avatarBadgeRow.querySelectorAll<HTMLButtonElement>('.av-chip-btn').forEach((b) => {
+          b.classList.toggle('is-selected', b.dataset.badge === av.badgeId);
+        });
+      }
+    }
+  }
+
+  private renderGuestStrip(seats: SeatMeta[], mySeatId: number): void {
+    this.guestStripEl.innerHTML = seats
+      .map((s) => {
+        const isMe = s.seatId === mySeatId;
+        const hat = HAT_EMOJI_MAP[s.avatar.hatId] || '🎓';
+        const glasses = GLASSES_EMOJI_MAP[s.avatar.glassesId] || '';
+        const badge = isMe ? 'YOU' : s.isBot ? 'AI' : 'LIVE';
+        return `
+          <div class="guest-card ${isMe ? 'is-me' : ''}" style="--g-color:${escapeHtml(s.color)}">
+            <div class="guest-pip" style="background:${escapeHtml(s.color)}">
+              <span class="gp-hat">${hat}</span>
+              <span class="gp-sym">${escapeHtml(s.symbol)}${glasses}</span>
+            </div>
+            <div class="guest-meta">
+              <div class="guest-top">
+                <span class="guest-name">${escapeHtml(s.name)}</span>
+                <span class="guest-tag ${isMe ? 't-you' : s.isBot ? 't-bot' : 't-live'}">${badge}</span>
+              </div>
+              <div class="guest-score">${Math.round(s.score)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  private renderMainMonitor(
+    snapshot: ShowSnapshot,
+    hud: ActHudInfo,
+    actMod: ActModule,
+    assets: AssetBundle,
+    dtMs: number,
+    nowMs: number
+  ): void {
+    const ctx = this.mainCtx;
+    if (!ctx) return;
+
+    const { w, h, dpr } = this.syncCanvasSize(this.mainCanvas, window.innerWidth < 640 ? 3 : 2);
+    if (w <= 0 || h <= 0) return;
+
+    const highlight = snapshot.phase === 'result' ? snapshot.highlights[snapshot.activeAct] : undefined;
+    const frame = highlight ? [snapshot.matchId, highlight.roundIndex, highlight.stampText, assets.loadedCount].join('|') : '';
+    if (frame && frame === this.frozenFrame) return;
+    this.frozenFrame = frame;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#14100d';
+    ctx.fillRect(0, 0, w, h);
+
+    const state = snapshot.actStates[snapshot.activeAct];
+    if (highlight) {
+      actMod.renderSnapshot(ctx, w, h, highlight, assets);
+    } else if (state != null) {
+      // The live strip sits outside the tube. Every act owns its full viewport.
+      const idle = snapshot.phase === 'lobby';
+      actMod.render(ctx, w, h, state, snapshot.seats, snapshot.mySeatId, dtMs,
+        idle ? snapshot.phaseElapsedMs * 0.55 : snapshot.actElapsedMs, assets, idle ? 'mini' : 'main');
+    }
+
+    if (snapshot.phase === 'playing') {
+      this.crt.drawDanmakuOverlay(ctx, w, h, snapshot.danmaku, nowMs, snapshot.activeAct, snapshot.isPreview);
+    } else if (snapshot.phase === 'switching') {
+      const progress = snapshot.isPreview ? snapshot.switchProgress
+        : (snapshot.phaseElapsedMs - ZOOM_OUT_MS + 85) / 170;
+      this.crt.drawSwitchStatic(ctx, w, h, progress);
+    }
+
+    // Restrained CRT glass post-finish
+    this.crt.drawCrtGlass(ctx, w, h, {
+      isMini: false,
+      danger: hud.danger && snapshot.phase === 'playing',
+      rescueOnly: hud.rescueOnly && snapshot.phase === 'playing',
+      timeSec: this.clockSecAccum,
+    });
+
+    ctx.restore();
+  }
+
+  private renderMiniMonitors(
+    snapshot: ShowSnapshot,
+    assets: AssetBundle,
+    dtMs: number,
+    nowMs: number
+  ): void {
+    const otherActs: [ActId, ActId] =
+      snapshot.activeAct === 1
+        ? [2, 3]
+        : snapshot.activeAct === 2
+          ? [1, 3]
+          : [1, 2];
+
+    for (let slot = 0; slot < 2; slot++) {
+      const camId = otherActs[slot];
+      const canvas = this.miniCanvases[slot];
+      const ctx = this.miniCtxs[slot];
+      const cache = this.miniCache[slot];
+
+      // Update monitor bezel header label
+      if (cache.camId !== camId) {
+        cache.camId = camId;
+        cache.renderedHighlightRef = undefined;
+        cache.lastRenderMs = 0;
+        const mod = this.acts[camId];
+        this.miniCamLabels[slot].textContent = mod.camLabel || `STUDIO CAM ${camId}`;
+      }
+
+      if (!ctx) continue;
+      const { w, h, dpr } = this.syncCanvasSize(canvas, 2);
+      if (w <= 0 || h <= 0) continue;
+
+      const isFinishedAct =
+        snapshot.mode === 'medley' && (camId < snapshot.activeAct || snapshot.phase === 'result');
+      const highlight = snapshot.highlights[camId];
+
+      // If this act finished and has a highlight snapshot, render it once and keep frozen!
+      if (isFinishedAct && highlight) {
+        if (
+          cache.renderedHighlightRef === highlight &&
+          cache.renderedAssetCount === assets.loadedCount
+        ) {
+          continue;
+        }
+        cache.renderedHighlightRef = highlight;
+        cache.renderedAssetCount = assets.loadedCount;
+        cache.lastRenderMs = nowMs;
+
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#14100d';
+        ctx.fillRect(0, 0, w, h);
+        try {
+          this.acts[camId].renderSnapshot(ctx, w, h, highlight, assets);
+        } catch {
+          // Graceful fallback if snapshot state is incomplete
+        }
+        this.crt.drawCrtGlass(ctx, w, h, { isMini: true, timeSec: this.clockSecAccum });
+        ctx.restore();
+        continue;
+      }
+
+      // Live standby mini preview throttled to ~9fps (110ms) for silky 60fps mobile
+      if (nowMs - cache.lastRenderMs < 110) continue;
+      cache.lastRenderMs = nowMs;
+      cache.renderedHighlightRef = undefined;
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#14100d';
+      ctx.fillRect(0, 0, w, h);
+
+      const actState = snapshot.actStates[camId];
+      if (actState !== undefined) {
+        this.acts[camId].render(
+          ctx,
+          w,
+          h,
+          actState,
+          snapshot.seats,
+          snapshot.mySeatId,
+          dtMs,
+          snapshot.phase === 'lobby' ? snapshot.phaseElapsedMs * 0.55 : snapshot.matchElapsedMs,
+          assets,
+          'mini'
+        );
+      }
+
+      this.crt.drawStandbyBadge(ctx, h);
+      this.crt.drawCrtGlass(ctx, w, h, { isMini: true, timeSec: this.clockSecAccum });
+      ctx.restore();
+    }
+  }
+
+  public destroy(): void {
+    this.listeners.abort();
+    if (this.guideDialog.open) this.guideDialog.close();
+    this.clearHolds();
+    window.clearTimeout(this.copyTimer);
+
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+
+    (['-1', '1'] as const).forEach((k) => {
+      const dir = Number(k) as ActionDir;
+      const t = this.buttonFlashTimers[dir];
+      if (t !== null) {
+        window.clearTimeout(t);
+        this.buttonFlashTimers[dir] = null;
+      }
+    });
+
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+
+    this.resultModal.destroy();
+    this.root.innerHTML = '';
+  }
+}

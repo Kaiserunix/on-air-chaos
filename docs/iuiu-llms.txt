@@ -1,0 +1,29 @@
+# iuiu — AI-Native Multiplayer & Social Backend for Web Games
+
+> One prompt lets any Coding Agent wire multiplayer rooms, anti-cheat leaderboards, voice, cloud save, remote config, chat IM, and PWA Web Push into any HTML5, Canvas, Three.js, Phaser, or React web game and publish it live at https://11i.xyz/<owner>/<slug>.
+
+## Canonical Agent Playbook & MCP Server
+- [Remote MCP Endpoint (Streamable HTTP)](https://11i.xyz/mcp): Connect OhMyGame, Cindy, Claude Code, Cursor, Codex, Antigravity, or Windsurf directly over JSON-RPC 2.0.
+- [MCP Server Card (SEP-1649)](https://11i.xyz/.well-known/mcp/server-card.json): Zero-handshake server capabilities, tools, resources, and auth card for directories and IDEs.
+- [Official MCP Registry Manifest](https://11i.xyz/mcp/server.json): Machine-readable `server.json` (schema 2025-12-11) covering both npm stdio and Streamable HTTP transports.
+- [MCP Discovery Manifest](https://11i.xyz/.well-known/mcp.json): Machine-readable transport & auth discovery for MCP clients.
+- [Agent Skills Discovery Index](https://11i.xyz/.well-known/agent-skills/index.json): Canonical index of agent skills hosted on iuiu.
+- [Full LLM Documentation Bundle](https://11i.xyz/llms-full.txt): Single-file complete reference combining quickstart, MCP tools, and the full `SKILL.md`.
+- [Free Coding AI Gateway (OpenAI-Compatible, TEE Verified)](https://11i.xyz/api/ai/v1): Use `iuiu/deepseek-v4.1-flash` (1M context, streaming + tool calling) for free in Cursor, Cline, OpenCode, Windsurf, Codex, OhMyGame, or Cindy with a key from `https://11i.xyz/dashboard/ai`.
+- Local stdio MCP (supports local scaffolding, 8-step verify & one-shot dist/ publishing): `npx -y @iuiu-game/cli mcp --endpoint https://11i.xyz`
+- [iuiu-game-sdk SKILL.md](https://11i.xyz/skill.md): Complete integration guide for Claude Code, Cursor, Codex, Antigravity, OhMyGame, Cindy, and Windsurf.
+- [JSON Skill API](https://11i.xyz/api/control/skill): Programmatic JSON wrapper used by `npx @iuiu-game/cli init`.
+
+## Quickstart Commands
+- Authenticate CLI once (browser approval or `IUIU_ACCOUNT_TOKEN=iuiu_pat_...`): `npx @iuiu-game/cli login --endpoint https://11i.xyz`
+- Create a production project & scaffold config, manifest, PWA files & local SKILL.md: `npx @iuiu-game/cli create "<Game Name>" --endpoint https://11i.xyz`
+- Install packages: `pnpm add @iuiu-game/sdk @iuiu-game/ui` (or `@iuiu-game/sdk` only for 100% custom headless UI)
+- Run 8-step live edge verification: `npx @iuiu-game/cli verify`
+- One-shot upload metadata + assets + build bundle + omni-channel sync: `npx @iuiu-game/cli publish --distribute all --json`
+
+## Core Documentation & Community
+- [48h AI Multiplayer Game Jam](https://11i.xyz/jam): Ship an AI-coded multiplayer web game with tag `iuiu-jam` to win Studio plans, native iOS builds, and featured arcade placement.
+- [Live Games Arcade](https://11i.xyz/games)
+- [Platform Guides](https://11i.xyz/docs)
+- [SDK Reference & Wire Protocol](https://11i.xyz/sdk)
+- [Live Demo Game (Slither)](https://11i.xyz/usagiryu/slither)
