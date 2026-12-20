@@ -10,7 +10,7 @@ import type {
   ActContext, ActHudInfo, ActModule, ActionDir, AssetBundle, HoldDir,
   SeatHolds, SeatId, SeatMeta,
 } from '../engine/types';
-import { drawPlayerLocator, playerLocator } from './act1Puffer';
+import { drawBackdropVeil, drawPlayerLocator, playerLocator } from './act1Puffer';
 
 type Four = [number, number, number, number];
 type Canvas = CanvasRenderingContext2D;
@@ -30,11 +30,12 @@ const STAMPS = {
   none: '', weak: '气不够啊!', safe: '吹灭啦! SAFE!', perfect: '完美吹灭! NICE!',
   wig_gone: '假发飞了! WIG GONE!',
 };
-const MEDLEY = [[1.45, 2.55], [1.65, 2.75], [1.20, 2.10], [1.55, 2.35]] as const;
+const INTRO_BAND = [1.35, 2.65] as const;
+const MEDLEY = [INTRO_BAND, [1.20, 2.10], [1.65, 2.50], [1.55, 2.35]] as const;
 const SINGLE = [
-  [1.35, 2.65], [1.55, 2.78], [1.27, 2.43], [1.65, 2.75],
-  [1.55, 2.58], [1.30, 2.25], [1.70, 2.60], [1.55, 2.39],
-  [1.20, 1.98], [1.75, 2.47], [1.48, 2.14], [1.72, 2.32],
+  INTRO_BAND, [1.20, 2.43], [1.55, 2.71], [1.65, 2.75],
+  [1.22, 2.25], [1.55, 2.50], [1.70, 2.60], [1.20, 2.04],
+  [1.55, 2.33], [1.75, 2.47], [1.48, 2.14], [1.72, 2.32],
 ] as const;
 
 export interface Act2State {
@@ -94,7 +95,7 @@ function roundState(seed: number, single: boolean, index: number): Act2State {
     seed, isSingleActMode: single, roundIndex: index, totalRounds: table.length,
     roundElapsedMs: 0, roundDurationMs: ROUND_MS, elapsedMs: index * ROUND_MS,
     phase: 'adjust', minWind, maxWind, isSuper,
-    bannerZh: isSuper ? '×2 超级生日蛋糕!' : index % 3 === 2 ? LOOSE : '',
+    bannerZh: isSuper ? '×2 超级大蛋糕!' : index % 3 === 1 ? LOOSE : '',
     holds: [0, 0, 0, 0], lungPowers: zeros(), lastInputMs: [-1000, -1000, -1000, -1000],
     botNextMs, peakWind: 0, overBlowAccumMs: 0, rescueMask: 0, warned: false,
     wigLaunched: false, wigFlightT: 0, wigLaunchDir: 1, lastOutcome: 'none',
@@ -301,13 +302,16 @@ function tickHost(s: Act2State, dtMs: number, ctx: ActContext): void {
 }
 
 const meterPosition = (ratio: number) => sat(ratio * 0.77);
-function getHud(s: Act2State): ActHudInfo {
+function getHud(s: Act2State, _mySeatId?: SeatId): ActHudInfo {
   const total = sum(s.lungPowers);
   const ratio = total / s.maxWind;
-  const danger = ratio >= 0.85;
+  const danger = ratio >= 0.84 || total > s.maxWind || s.overBlowAccumMs > 0;
+  const weak = total < s.minWind;
   const label = ratio > 1 ? '假发危险' : total >= s.minWind ? '安全灭烛' : '弱';
   const revealing = s.phase === 'reveal';
   return {
+    suggestedDir: revealing ? 0 : danger ? -1 : weak ? 1 : 0,
+    guideHint: revealing ? undefined : danger ? '假发要飞！按 − 收气' : weak ? '长按 + 吹灭蜡烛' : '稳住！马上灭了',
     meterRatio: meterPosition(ratio), meterLabel: label, danger,
     rescueOnly: s.phase === 'rescue' && danger,
     countdownText: revealing ? s.lastStampText : ((BLOW_MS - s.roundElapsedMs) / 1000).toFixed(1) + 's',
@@ -1137,8 +1141,6 @@ function backdrop(c: Canvas, f: Frame, assets: AssetBundle) {
       c.drawImage(img, 0, src * img.naturalHeight, img.naturalWidth, (end - src) * img.naturalHeight,
         cx - dw / 2, dst, dw, bottom - dst + 0.55);
     }
-    c.fillStyle = 'rgba(61,13,30,0.09)';
-    c.fillRect(0, 0, w, h);
   } else {
     c.fillStyle = '#6e1835';
     c.fillRect(0, 0, w, h);
@@ -1178,6 +1180,7 @@ function backdrop(c: Canvas, f: Frame, assets: AssetBundle) {
     c.fillStyle = '#d37d38';
     c.fillRect(0, desk, w, h - desk);
   }
+  drawBackdropVeil(c, w, h, f.mini);
   drawRibbonBanner(c, f);
   c.restore();
   ellipse(c, cx, tableY - u * 0.24, u * 2.27, u * 0.225, 'rgba(71,17,31,0.45)');
@@ -1690,6 +1693,7 @@ export const act2Birthday: ActModule<Act2State> & {
   serialize: typeof serialize;
   deserialize: typeof deserialize;
   getHud: typeof getHud;
+  getHudInfo: typeof getHud;
 } = {
   id: 2,
   camLabel: 'STUDIO CAM 2',

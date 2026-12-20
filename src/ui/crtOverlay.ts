@@ -122,14 +122,14 @@ export class CrtOverlayRenderer {
     ctx.drawImage(glass, 0, 0, w, h);
 
     if (isMini || !(opts.danger || opts.rescueOnly)) return;
-    const pulse = 0.5 + 0.5 * Math.sin(opts.timeSec * (opts.rescueOnly ? 18 : 13));
-    const band = Math.min(12, w * 0.025, h * 0.025);
+    const pulse = 0.5 + 0.5 * Math.sin(opts.timeSec * (opts.rescueOnly ? 7 : 5));
+    const band = Math.min(9, w * 0.02, h * 0.02);
     ctx.save();
-    ctx.strokeStyle = opts.rescueOnly ? '#ffc424' : '#ed1738';
-    ctx.globalAlpha = 0.07 + pulse * 0.1;
+    ctx.strokeStyle = opts.rescueOnly ? '#e9ad54' : '#e76f5c';
+    ctx.globalAlpha = 0.06 + pulse * 0.06;
     ctx.lineWidth = band;
     ctx.strokeRect(band / 2, band / 2, w - band, h - band);
-    ctx.globalAlpha = 0.14 + pulse * 0.2;
+    ctx.globalAlpha = 0.14 + pulse * 0.12;
     ctx.lineWidth = band / 3;
     ctx.strokeRect(band / 4, band / 4, w - band / 2, h - band / 2);
     ctx.restore();
@@ -138,7 +138,7 @@ export class CrtOverlayRenderer {
   private bakeGlass(ctx: CanvasRenderingContext2D, w: number, h: number, isMini: boolean): void {
     const pattern = this.scanlineCanvas && ctx.createPattern(this.scanlineCanvas, 'repeat');
     if (pattern) {
-      ctx.globalAlpha = isMini ? 0.32 : 0.42;
+      ctx.globalAlpha = isMini ? 0.19 : 0.25;
       ctx.fillStyle = pattern;
       ctx.fillRect(0, 0, w, h);
     }
@@ -147,24 +147,24 @@ export class CrtOverlayRenderer {
     if (!isMini && this.grainCanvas) {
       const grain = ctx.createPattern(this.grainCanvas, 'repeat');
       if (grain) {
-        ctx.globalAlpha = 0.18;
+        ctx.globalAlpha = 0.12;
         ctx.fillStyle = grain;
         ctx.fillRect(0, 0, w, h);
       }
     }
 
-    // Subtle CRT edge chromatic fringe (cyan left, warm magenta right)
-    ctx.globalAlpha = isMini ? 0.28 : 0.36;
+    // Subtle CRT edge chromatic fringe (teal left, coral right)
+    ctx.globalAlpha = isMini ? 0.17 : 0.22;
     const edgeW = Math.max(6, Math.min(18, w * 0.02));
     const leftGrad = ctx.createLinearGradient(0, 0, edgeW, 0);
-    leftGrad.addColorStop(0, 'rgba(38, 245, 220, 0.42)');
-    leftGrad.addColorStop(1, 'rgba(38, 245, 220, 0)');
+    leftGrad.addColorStop(0, 'rgba(72, 189, 175, 0.42)');
+    leftGrad.addColorStop(1, 'rgba(72, 189, 175, 0)');
     ctx.fillStyle = leftGrad;
     ctx.fillRect(0, 0, edgeW, h);
 
     const rightGrad = ctx.createLinearGradient(w - edgeW, 0, w, 0);
-    rightGrad.addColorStop(0, 'rgba(255, 58, 128, 0)');
-    rightGrad.addColorStop(1, 'rgba(255, 58, 128, 0.42)');
+    rightGrad.addColorStop(0, 'rgba(232, 108, 92, 0)');
+    rightGrad.addColorStop(1, 'rgba(232, 108, 92, 0.42)');
     ctx.fillStyle = rightGrad;
     ctx.fillRect(w - edgeW, 0, edgeW, h);
 
@@ -175,8 +175,8 @@ export class CrtOverlayRenderer {
     const outerR = Math.hypot(cx, cy);
     const vig = ctx.createRadialGradient(cx, cy, outerR * 0.54, cx, cy, outerR * 1.03);
     vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(0.76, 'rgba(18, 10, 6, 0.08)');
-    vig.addColorStop(1, isMini ? 'rgba(12, 8, 6, 0.42)' : 'rgba(12, 8, 6, 0.34)');
+    vig.addColorStop(0.76, 'rgba(18, 10, 6, 0.048)');
+    vig.addColorStop(1, isMini ? 'rgba(12, 8, 6, 0.25)' : 'rgba(12, 8, 6, 0.20)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
@@ -351,7 +351,7 @@ export class CrtOverlayRenderer {
     ctx.fillStyle = 'rgba(20, 16, 14, 0.72)';
     this.roundRect(ctx, 7, h - fs - 12, ctx.measureText('● STANDBY').width + 8, fs + 6, 3);
     ctx.fill();
-    ctx.fillStyle = '#9ef7dc';
+    ctx.fillStyle = '#a7ded0';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('● STANDBY', 11, h - fs * 0.5 - 9);

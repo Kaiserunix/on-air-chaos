@@ -119,20 +119,20 @@ function shot(baseCapacity: number, durationMs: number, event: MidEventType, isF
 }
 
 const MEDLEY_SCHEDULE: ShotSpec[] = [
-  shot(9, 5000, 'spotlight'), shot(8, 5000, 'ac_sneeze'),
+  shot(9, 5000, 'none'), shot(8, 5000, 'spotlight'),
   shot(8, 5000, 'principal'), shot(7, 5000, 'zoom_crop', true),
 ];
 
 // Six 5s, six 4s, two 3s. Four spotlights give every seat one double.
 // Both finales open at seven so the crop lands on the original six.
 const SINGLE_SCHEDULE: ShotSpec[] = [
-  shot(9, 5000, 'spotlight'), shot(10, 5000, 'ac_sneeze'),
-  shot(9, 5000, 'principal'), shot(9, 5000, 'spotlight'),
-  shot(8, 5000, 'zoom_crop'), shot(10, 5000, 'ac_sneeze'),
-  shot(8, 4000, 'spotlight'), shot(8, 4000, 'zoom_crop'),
-  shot(9, 4000, 'principal'), shot(8, 4000, 'ac_sneeze'),
-  shot(7, 4000, 'spotlight'), shot(10, 4000, 'principal'),
-  shot(7, 3000, 'ac_sneeze'), shot(7, 3000, 'zoom_crop', true),
+  shot(9, 5000, 'none'), shot(10, 5000, 'spotlight'),
+  shot(9, 5000, 'principal'), shot(9, 5000, 'ac_sneeze'),
+  shot(8, 5000, 'zoom_crop'), shot(10, 5000, 'spotlight'),
+  shot(8, 4000, 'principal'), shot(8, 4000, 'zoom_crop'),
+  shot(9, 4000, 'ac_sneeze'), shot(8, 4000, 'spotlight'),
+  shot(7, 4000, 'principal'), shot(10, 4000, 'ac_sneeze'),
+  shot(7, 3000, 'spotlight'), shot(7, 3000, 'zoom_crop', true),
 ];
 
 const FALLBACK_COLORS = ['#facc15', '#fb7185', '#38bdf8', '#4ade80'];
@@ -185,10 +185,11 @@ function applyShotSpec(state: Act1State, index: number, carryMs: number): void {
   state.eventWarnAtMs = spec.eventWarnMs;
   state.eventTriggerAtMs = spec.eventTriggerMs;
   state.sneezeSeats = [];
-  if (spec.event === 'spotlight') {
-    // Pick a seeded starting seat, then visit each of the four exactly once.
-    state.spotlightSeat = (index === 0 ? Math.floor(nextRng(state) * 4)
-      : (state.spotlightSeat + 1) % 4) as SeatId;
+  // Preserve the seeded bot timing. Rotate seats only after a spotlight shot.
+  if (clampedIdx === 0) {
+    state.spotlightSeat = Math.floor(nextRng(state) * 4) as SeatId;
+  } else if (schedule[clampedIdx - 1].event === 'spotlight') {
+    state.spotlightSeat = ((state.spotlightSeat + 1) % 4) as SeatId;
   }
 
   state.sizes = [2, 2, 2, 2];
@@ -850,6 +851,45 @@ function strokeGlow(ctx: CanvasRenderingContext2D, color: string, edge: number, 
   ctx.restore();
 }
 
+// Bake both translucent layers once for all three cameras, including prints.
+const VEIL_SLATE = 'rgba(22, 26, 36, 0.28)';
+const VEIL_WARM = 'rgba(255, 244, 224, 0.08)';
+let backdropVeil: HTMLCanvasElement | null | undefined;
+
+function makeBackdropVeil(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const tile = document.createElement('canvas');
+  const size = 96, center = size / 2;
+  tile.width = tile.height = size;
+  const ink = tile.getContext('2d');
+  if (!ink) return null;
+  ink.fillStyle = VEIL_SLATE;
+  ink.fillRect(0, 0, size, size);
+  const lift = ink.createRadialGradient(center, center, 0, center, center, center);
+  lift.addColorStop(0, VEIL_WARM);
+  lift.addColorStop(1, 'rgba(255, 244, 224, 0)');
+  ink.fillStyle = lift;
+  ink.fillRect(0, 0, size, size);
+  return tile;
+}
+
+export function drawBackdropVeil(ctx: CanvasRenderingContext2D, w: number, h: number, mini: boolean): void {
+  if (backdropVeil === undefined) backdropVeil = makeBackdropVeil();
+  const alpha = mini ? ctx.globalAlpha : 1;
+  if (mini) ctx.globalAlpha = alpha * 0.7;
+  if (backdropVeil) {
+    ctx.drawImage(backdropVeil, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = VEIL_SLATE;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = VEIL_WARM;
+    ctx.beginPath();
+    ctx.ellipse(w / 2, h / 2, w * 0.36, h * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (mini) ctx.globalAlpha = alpha;
+}
+
 // Shared by all three cameras. The simulation clock gates standby and the
 // director's interpolated act clock keeps the bob smooth between room packets.
 export function playerLocator(live: boolean, simMs: number, elapsedMs: number, w: number, h: number) {
@@ -940,6 +980,8 @@ function paintScroll(ctx: CanvasRenderingContext2D, x: number, y: number, width:
   ctx.drawImage(canvas, x - dw / 2, y - dh / 2, dw, dh);
 }
 
+type PhotoMode = 'live' | 'preview' | 'mini' | 'print';
+
 function drawBackdrop(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -948,8 +990,9 @@ function drawBackdrop(
   zoomAmount: number,
   timeSec: number,
   petals: VisualCache['petals'],
-  isMain: boolean
+  mode: PhotoMode
 ): void {
+  const isMini = mode === 'mini';
   const bg = assets.get('act1_bg');
   const zoom = 1 + zoomAmount * 0.22;
   ctx.save();
@@ -967,13 +1010,7 @@ function drawBackdrop(
       ctx.drawImage(bg, 0, bg.naturalHeight * 0.81, bg.naturalWidth, bg.naturalHeight * 0.19,
         left, artH * 0.81, artW, h - artH * 0.81);
     }
-    // Warm subtle top spotlight glow matching 90s TV studio
-    const spot = ctx.createRadialGradient(w * 0.5, h * 0.08, w * 0.04, w * 0.5, h * 0.42, Math.max(w, h) * 0.72);
-    spot.addColorStop(0, 'rgba(255, 245, 195, 0.22)');
-    spot.addColorStop(0.55, 'rgba(255, 220, 140, 0.04)');
-    spot.addColorStop(1, 'rgba(18, 12, 24, 0.30)');
-    ctx.fillStyle = spot;
-    ctx.fillRect(0, 0, w, h);
+    drawBackdropVeil(ctx, w, h, isMini);
     paintScroll(ctx, left + artW * 0.51, artH * 0.263, artW * 0.385, artH * 0.078);
   } else {
     // Full 90s Japanese TV cel gouache fallback matching img26_4_vhs_rubberhose.png!
@@ -1120,12 +1157,13 @@ function drawBackdrop(
     }
 
     ctx.restore();
+    drawBackdropVeil(ctx, w, h, isMini);
   }
 
   ctx.restore();
 
   // Gentle drifting sakura petals on main screen
-  if (isMain) {
+  if (mode === 'live' || mode === 'preview') {
     ctx.save();
     for (const p of petals) {
       ctx.save();
@@ -2728,7 +2766,7 @@ function drawZoomFinder(
 function drawPhoto(
   ctx: CanvasRenderingContext2D, w: number, h: number, state: Act1State,
   seats: SeatMeta[], mySeatId: SeatId, assets: AssetBundle, cache: VisualCache,
-  timeSec: number, mode: 'live' | 'preview' | 'mini' | 'print'
+  timeSec: number, mode: PhotoMode
 ): void {
   const live = mode === 'live';
   const main = live || mode === 'preview';
@@ -2767,7 +2805,7 @@ function drawPhoto(
   });
 
   ctx.save();
-  drawBackdrop(ctx, w, h, assets, cache.zoomAmount, timeSec, cache.petals, main);
+  drawBackdrop(ctx, w, h, assets, cache.zoomAmount, timeSec, cache.petals, mode);
   if (excess || (reveal && state.outcome === 'perfect')) {
     drawComicSpeedlines(ctx, w, h, failed ? 0.72 : reveal ? 0.54 : Math.min(0.55, 0.18 + excess * 0.1),
       timeSec, failed ? '#211226' : excess ? '#d21a23' : '#ffe780');
@@ -2902,7 +2940,10 @@ function drawPhoto(
   ctx.restore();
 }
 
-export const act1Puffer: ActModule<Act1State> = {
+// The director can request the HUD before rendering, without passing a seat.
+let localSeatId: SeatId = 0;
+
+export const act1Puffer = {
   id: 1,
   camLabel: 'STUDIO CAM 1',
   titleZh: '拍照了，都瘦一点！',
@@ -3165,13 +3206,29 @@ export const act1Puffer: ActModule<Act1State> = {
     return 0;
   },
 
-  getHudInfo(state: Act1State): ActHudInfo {
+  getHudInfo(state: Act1State, mySeatId: SeatId = localSeatId): ActHudInfo {
     const total = sumSizes(state.sizes);
     const cap = Math.max(1, state.capacity);
     const overloaded = total > cap;
     const perfect = total === cap;
     const shutterMs = state.shotDurationMs - REVEAL_WINDOW_MS;
     const remainSec = Math.max(0, (shutterMs - state.shotElapsedMs) / 1000);
+
+    let suggestedDir: ActionDir | 0 = 0;
+    let guideHint: string | undefined;
+    if (state.phase !== 'reveal') {
+      if (overloaded || state.phase === 'rescue') {
+        suggestedDir = -1;
+        guideHint = '快按 − 缩小救场!';
+      } else if (state.shotIndex === 0) {
+        if (perfect) {
+          guideHint = '刚刚好！别再鼓啦';
+        } else if (state.sizes[mySeatId] < 3) {
+          suggestedDir = 1;
+          guideHint = '点 + 鼓大抢分';
+        }
+      }
+    }
 
     let statusText = '还能鼓!';
     if (state.phase === 'reveal') {
@@ -3189,6 +3246,8 @@ export const act1Puffer: ActModule<Act1State> = {
     }
 
     return {
+      suggestedDir,
+      guideHint,
       meterRatio: clamp(total / cap, 0, 1),
       meterLabel: pressureLabel(total, cap),
       danger: overloaded || (state.phase === 'reveal' && state.outcome === 'fail'),
@@ -3213,6 +3272,7 @@ export const act1Puffer: ActModule<Act1State> = {
     if (w <= 0 || h <= 0) return;
 
     const isMain = quality === 'main';
+    if (isMain) localSeatId = mySeatId;
     const cache = visualCaches[quality];
     updateVisualCache(cache, state, dtMs > 0 ? dtMs / 1000 : 1 / 60, w, h, isMain);
     drawPhoto(ctx2d, w, h, state, seats, mySeatId, assets, cache, elapsedMs / 1000,
@@ -3251,4 +3311,4 @@ export const act1Puffer: ActModule<Act1State> = {
     });
     drawPhoto(ctx2d, w, h, state, snap.seatsCopy, 0, assets, cache, 1.4, 'print');
   },
-};
+} satisfies ActModule<Act1State>;

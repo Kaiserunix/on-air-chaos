@@ -32,8 +32,8 @@ const SINGLE_ACT_MS = 60_000;
 const ZOOM_IN_MS = 550;
 export const ZOOM_OUT_MS = 450;
 const SWITCH_DURATION_MS = ZOOM_OUT_MS + ZOOM_IN_MS;
-const RULE_CARD_MS = 2300;
-export const RULE_SKIP_READY_MS = 550;
+const RULE_CARD_MS = 1700;
+export const RULE_SKIP_READY_MS = 450;
 const SYNC_INTERVAL_MS = 66; // ~15Hz authoritative broadcast
 const MIN_RENDER_MS = 14.5;
 const PREVIEW_LOOP_MS = 3_000;
@@ -45,20 +45,20 @@ type ShowUpdate = Omit<SyncedShowPacket, 'actStates' | 'highlights'> & {
   highlights?: SyncedShowPacket['highlights'];
 };
 
-const RULE_CARDS: Record<ActId, Omit<RuleCard, 'selfTag' | 'skipReadyMs'>> = {
+export const RULE_CARDS: Record<ActId, Omit<RuleCard, 'selfTag' | 'skipReadyMs'>> = {
   1: {
-    actId: 1, headline: '鼓大脸抢高分，别挤爆相框！',
-    subline: '点 + 变大拿高分 · 挤爆时 最胖的 0 分糊玻璃！',
-    minusVerb: '呼气缩小', plusVerb: '吸气变大', isFinalX2: false,
+    actId: 1, headline: '按 + 变大，别挤爆！',
+    subline: '爆框最胖 0 分',
+    minusVerb: '缩小', plusVerb: '变大', isFinalX2: false,
   },
   2: {
-    actId: 2, headline: '合力吹灭 5 根蜡烛，别吹飞假发！',
-    subline: '长按 + 猛吹 / 按 − 收气 · 盯着 3D 假发，掀飞则最猛者 0 分！',
-    minusVerb: '收气', plusVerb: '长按吹气', isFinalX2: false,
+    actId: 2, headline: '按住 + 吹蜡烛，保住假发！',
+    subline: '吹太猛假发飞走',
+    minusVerb: '收气', plusVerb: '长按 + 吹', isFinalX2: false,
   },
   3: {
-    actId: 3, headline: '左右扶稳龙轿，别甩飞皇上！',
-    subline: '长按/连点 − 左扶 / + 右扶 · 稳在绿区加分，抢金元宝 +60！',
+    actId: 3, headline: '按左右稳住皇上！',
+    subline: '歪过头甩飞 · ×2',
     minusVerb: '往左扶', plusVerb: '往右扶', isFinalX2: true,
   },
 };
@@ -150,9 +150,9 @@ function buildRuleCard(actId: ActId, mySeatId: SeatId, seats: SeatMeta[]): RuleC
     const symbol = me?.symbol || SEAT_PALETTE[mySeatId].symbol;
     selfTag = `你是 ${symbol === '◆' ? '♦' : symbol} ${color.name}河豚`;
   } else if (actId === 2) {
-    selfTag = `控制${BLOWER_POSITIONS[mySeatId]}方吹气嘉宾`;
+    selfTag = `控制${BLOWER_POSITIONS[mySeatId]}方嘉宾`;
   } else {
-    selfTag = '全员共控龙轿平衡 · ×2 终局';
+    selfTag = `你是 P${mySeatId + 1} 轿夫`;
   }
   return { ...RULE_CARDS[actId], selfTag, skipReadyMs: RULE_SKIP_READY_MS };
 }

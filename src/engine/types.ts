@@ -91,6 +91,8 @@ export interface AssetBundle {
 }
 
 export interface ActHudInfo {
+  suggestedDir?: ActionDir | 0;
+  guideHint?: string;
   meterRatio: number;
   meterLabel: string;
   danger: boolean;

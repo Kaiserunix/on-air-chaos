@@ -10,7 +10,7 @@ import type {
   SeatId,
   SeatMeta,
 } from '../engine/types';
-import { drawPlayerLocator, playerLocator } from './act1Puffer';
+import { drawBackdropVeil, drawPlayerLocator, playerLocator } from './act1Puffer';
 
 // ---------------------------------------------------------------------------
 // Types & Constants (100% JSON-serializable state for 15Hz room sync & replay)
@@ -2799,7 +2799,7 @@ function createInitialState(seed: number, isSingleActMode: boolean): Act3State {
     recordedPerfectSnap: false,
     warnCooldownMs: 0,
 
-    nextEventMs: 1800,
+    nextEventMs: 4200,
     eventIndex: 0,
     activeEvent: null,
     bonus: {
@@ -3295,12 +3295,24 @@ function botDecide(
   return 0;
 }
 
-function getHudInfo(state: Act3State): ActHudInfo {
+function getHudInfo(state: Act3State, _mySeatId?: SeatId): ActHudInfo {
   const absOff = Math.abs(state.emperorOffset);
   const absTilt = Math.abs(state.tiltAngle);
   const isEjecting = state.ejectTimerMs > 0;
   const danger = isEjecting || absOff > 0.56 || absTilt > DANGER_TILT_ANGLE;
   const rescueOnly = !isEjecting && absOff > 0.60;
+
+  // Both the tap impulse and sustained steering add velocity in the input direction.
+  let suggestedDir: HoldDir = 0;
+  let guideHint: string | undefined;
+  if (!isEjecting) {
+    if (absOff > 0.22) {
+      suggestedDir = state.emperorOffset < 0 ? 1 : -1;
+      guideHint = suggestedDir === 1 ? '按 + 往右扶稳!' : '按 − 往左扶稳!';
+    } else if (state.elapsedMs < 3000) {
+      guideHint = '轻按左右保持平衡';
+    }
+  }
 
   let statusText = '左扶 / 右扶 · 稳住龙轿!';
   if (isEjecting) {
@@ -3326,6 +3338,8 @@ function getHudInfo(state: Act3State): ActHudInfo {
         : '×2 FINALE';
 
   return {
+    suggestedDir,
+    guideHint,
     meterRatio: clamp(isEjecting ? 1 : Math.max(absOff, absTilt / MAX_TILT_ANGLE), 0, 1),
     meterLabel: state.isSingleActMode ? '平衡危险度' : '×2 平衡危险度',
     danger,
@@ -3441,6 +3455,7 @@ function renderSceneCore(
   ctx2d.scale(coverScale, coverScale);
   drawScrollingBackground(ctx2d, assets, effectiveRoadScroll, isMini);
   ctx2d.restore();
+  drawBackdropVeil(ctx2d, w, h, isMini);
 
   // Main foreground stage transform
   const ev = live ? state.activeEvent : null;
@@ -3630,7 +3645,7 @@ function renderSnapshot(
   );
 }
 
-export const act3Sedan: ActModule<Act3State> = {
+export const act3Sedan = {
   id: 3,
   camLabel: 'STUDIO CAM 3',
   titleZh: '朕要滑下去了！',
@@ -3648,4 +3663,4 @@ export const act3Sedan: ActModule<Act3State> = {
   getHudInfo,
   render,
   renderSnapshot,
-};
+} satisfies ActModule<Act3State>;

@@ -9,6 +9,7 @@ dist/
 *.key
 *credentials*
 HANDOFF.md
+promo_kit/
 research/astra_prompts/
 research/all_50_helium_reports.json
 *.log

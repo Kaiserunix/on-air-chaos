@@ -14,7 +14,7 @@ import type {
   ShowSnapshot,
 } from '../engine/types';
 import { ASSET_FILES } from '../engine/assets';
-import { QUICK_CHATS, RULE_SKIP_READY_MS, ZOOM_OUT_MS } from '../engine/director';
+import { QUICK_CHATS, RULE_CARDS, RULE_SKIP_READY_MS, ZOOM_OUT_MS } from '../engine/director';
 import { CrtOverlayRenderer } from './crtOverlay';
 import { ResultModal } from './ResultModal';
 
@@ -22,28 +22,29 @@ const MAIN_PIXEL_LIMIT = 1_350_000;
 const MINI_INTERVAL_MS = 110;
 
 const DIRECTIVES: Record<ActId, string> = {
-  1: '鼓大脸·别挤爆!',
-  2: '灭蜡烛·保假发!',
-  3: '稳住龙轿×2!',
+  1: '变大，别挤爆！',
+  2: '灭蜡烛，保假发！',
+  3: '稳住皇上 ×2',
 };
+
+function plusBadge(verb: string): string {
+  return verb.includes('+') ? verb : `+ ${verb}`;
+}
 
 const GUIDE_ACTS = [
   {
-    id: 1, number: '①', icon: '🐡', step: '鼓大脸别挤爆', title: '河豚毕业照',
-    rule: '按 + 鼓大脸抢高分，按 − 缩回救场；快门时相框挤爆，最胖的人 0 分糊玻璃！',
-    minus: '− 呼气缩小', plus: '+ 吸气变大',
+    id: 1, number: '①', icon: '🐡', step: '变大抢镜', title: '河豚毕业照',
+    rule: '快门响时，河豚越大得分越高。相框快挤爆就缩小，爆框时最胖的得 0 分。',
     art: ['act1_bg', 'puffer_body', 'puffer_face_normal', 'grad_hat'],
   },
   {
-    id: 2, number: '②', icon: '🎂', step: '控风灭烛保假发', title: '爷爷吹蜡烛 (3D)',
-    rule: '长按 + 合力吹灭 5 根蜡烛，盯紧 3D 假发！吹飞假发时最猛者 0 分，收气者拿保底分！',
-    minus: '− 紧急收气', plus: '长按 + 猛吹',
+    id: 2, number: '②', icon: '🎂', step: '合力灭烛', title: '爷爷吹蜡烛',
+    rule: '合力吹灭 5 根蜡烛。假发翘起就收气，假发飞走时吹得最猛的人得 0 分。',
     art: ['act2_bg', 'grandpa_shock', 'grandpa_wig', 'birthday_cake'],
   },
   {
-    id: 3, number: '③', icon: '👑', step: '扶稳龙轿护皇上', title: '抬皇上龙轿 (×2 终局)',
-    rule: '全员长按或连点 − 左扶 / + 右扶稳住轿身！稳在绿区拿 ×2 高分，抢路边金元宝 +60，别甩飞皇上！',
-    minus: '− 往左扶', plus: '+ 往右扶',
+    id: 3, number: '③', icon: '👑', step: '稳住皇上', title: '抬皇上龙轿 · ×2 终局',
+    rule: '长按或连点左右键，把龙轿扶回绿区。抢金元宝加 60 分，别把皇上甩飞！',
     art: ['act3_bg', 'sedan_chair', 'emperor', 'emperor_crown'],
   },
 ] as const;
@@ -155,6 +156,7 @@ export class ConsoleShell {
   private readonly resultModal: ResultModal;
 
   private readonly shellEl: HTMLDivElement;
+  private readonly mainBezel: HTMLElement;
   private readonly mainCanvas: HTMLCanvasElement;
   private readonly mainCtx: CanvasRenderingContext2D | null;
   private readonly miniCanvases: [HTMLCanvasElement, HTMLCanvasElement];
@@ -168,7 +170,8 @@ export class ConsoleShell {
   private readonly roomBtn: HTMLButtonElement;
   private readonly gearBtn: HTMLButtonElement;
   private readonly ruleCardEl: HTMLButtonElement;
-  private readonly ruleTimeEl: HTMLElement;
+  private readonly arcadeGuide: HTMLElement;
+  private readonly arcadeGuideText: HTMLElement;
   private readonly guideDialog: HTMLDialogElement;
   private readonly chatTrigger: HTMLButtonElement;
 
@@ -209,6 +212,8 @@ export class ConsoleShell {
   private lastSeatsSig = '';
   private lastRoomCode = '';
   private lastMuted: boolean | null = null;
+  private lastGuideDir: HoldDir = 0;
+  private lastGuideHint = '';
   private lastAvatarSig = '';
   private clockSecAccum = 0;
 
@@ -252,6 +257,7 @@ export class ConsoleShell {
     this.root.appendChild(this.shellEl);
 
     // Query canvases
+    this.mainBezel = this.q('.main-monitor-bezel');
     this.mainCanvas = this.q<HTMLCanvasElement>('.main-crt-canvas');
     this.mainCtx = this.mainCanvas.getContext('2d', { alpha: false });
     const miniA = this.q<HTMLCanvasElement>('.mini-crt-canvas[data-slot="0"]');
@@ -280,7 +286,8 @@ export class ConsoleShell {
     this.roomBtn = this.q('.room-btn');
     this.gearBtn = this.q('.gear-btn');
     this.ruleCardEl = this.q('.rule-card');
-    this.ruleTimeEl = this.q('.rule-time-fill');
+    this.arcadeGuide = this.q('.arcade-guide');
+    this.arcadeGuideText = this.q('.arcade-guide span');
     this.guideDialog = this.q('.guide-dialog');
     this.chatTrigger = this.q('.chat-trigger');
 
@@ -376,10 +383,10 @@ export class ConsoleShell {
                 <span class="rule-tags">
                   <b class="rule-cam"></b><b class="rule-self"></b><strong class="final-badge">×2 终局</strong>
                 </span>
-                <strong class="rule-headline"><span></span><span></span></strong>
-                <span class="rule-subline"><span></span><i> · </i><span></span></span>
+                <strong class="rule-headline"></strong>
+                <span class="rule-subline"></span>
                 <span class="rule-keys"><kbd class="rule-minus"></kbd><kbd class="rule-plus"></kbd></span>
-                <span class="rule-hint">点击或按任意键跳过</span>
+                <span class="rule-hint">点击或按键跳过</span>
                 <span class="rule-time" aria-hidden="true"><span class="rule-time-fill"></span></span>
               </span>
             </button>
@@ -418,7 +425,7 @@ export class ConsoleShell {
         </aside>
       </main>
 
-      <!-- Weathered Metal Studio Control Deck -->
+      <!-- Studio control deck -->
       <section class="control-deck">
         <div class="deck-hardware-left">
           <div class="station-plaque">
@@ -428,37 +435,30 @@ export class ConsoleShell {
           <div class="tape-note-left">真夜中SP!<br/>事故直播中</div>
         </div>
         ${vuMeter('L')}
-        <!-- Center Arcade Bay: Massive Glowing Tactile Mechanical Buttons -->
         <div class="deck-center">
           <div class="arcade-housing">
-            <span class="housing-screw hs-tl"></span>
-            <span class="housing-screw hs-tr"></span>
-            <span class="housing-screw hs-bl"></span>
-            <span class="housing-screw hs-br"></span>
+            <span class="arcade-guide" role="status" data-dir="0" hidden><span></span></span>
 
-            <button type="button" class="arcade-btn btn-minus" aria-label="减号操作">
+            <button type="button" class="arcade-btn btn-minus" aria-label="减号操作" aria-keyshortcuts="A ArrowLeft">
               <span class="arcade-collar">
                 <span class="arcade-cap">
-                  <span class="arcade-gloss"></span>
                   <span class="arcade-glyph">−</span>
-                  <span class="arcade-verb">呼气</span>
+                  <span class="arcade-verb">缩小</span>
+                  <span class="arcade-key-hint">A / ←</span>
                 </span>
               </span>
-              <span class="arcade-key-hint">A / ←</span>
             </button>
 
-            <button type="button" class="arcade-btn btn-plus" aria-label="加号操作">
+            <button type="button" class="arcade-btn btn-plus" aria-label="加号操作" aria-keyshortcuts="D ArrowRight">
               <span class="arcade-collar">
                 <span class="arcade-cap">
-                  <span class="arcade-gloss"></span>
+                  <span class="arcade-hold" hidden></span>
                   <span class="arcade-glyph">+</span>
-                  <span class="arcade-verb">吸气</span>
+                  <span class="arcade-verb">变大</span>
+                  <span class="arcade-key-hint">D / →</span>
                 </span>
               </span>
-              <span class="arcade-key-hint">D / →</span>
             </button>
-
-            <div class="hazard-trim" aria-hidden="true"></div>
           </div>
         </div>
         ${vuMeter('R')}
@@ -513,6 +513,7 @@ export class ConsoleShell {
           <header>
             <span class="hud-live-tag">● ON AIR</span>
             <h2 id="guide-title">怎么玩</h2>
+            <span class="guide-tip">跟着亮灯按</span>
             <button type="button" class="guide-close" aria-label="关闭玩法说明" autofocus>×</button>
           </header>
           <div class="guide-acts">
@@ -523,7 +524,10 @@ export class ConsoleShell {
                 </div>
                 <h3><b class="rule-cam">CAM ${act.id}</b> <span>${act.icon} ${act.title}</span></h3>
                 <p>${act.rule}</p>
-                <div class="rule-keys"><kbd class="rule-minus">${act.minus}</kbd><kbd class="rule-plus">${act.plus}</kbd></div>
+                <div class="rule-keys">
+                  <kbd class="rule-minus">− ${RULE_CARDS[act.id].minusVerb}</kbd>
+                  <kbd class="rule-plus">${plusBadge(RULE_CARDS[act.id].plusVerb)}</kbd>
+                </div>
               </article>`).join('')}
           </div>
           <button type="button" class="guide-confirm">知道了！一键开播</button>
@@ -997,7 +1001,8 @@ export class ConsoleShell {
   }
 
   private mainSize!: CanvasSize;
-  private mainViewport!: DOMRectReadOnly;
+  private mainViewport?: DOMRectReadOnly;
+  private cameraMove: { animation: Animation; from: DOMRectReadOnly } | null = null;
   private miniSizes: CanvasSize[] = [];
   private frozenFrame = '';
 
@@ -1005,26 +1010,15 @@ export class ConsoleShell {
     const dirty = () => { this.sizeDirty = true; };
     const { signal } = this.listeners;
     window.addEventListener('resize', dirty, { signal });
-    const bezel = this.q<HTMLElement>('.main-monitor-bezel');
-    const settle = (event: TransitionEvent) => {
-      if (event.target === bezel && event.propertyName === 'transform') dirty();
-    };
-    bezel.addEventListener('transitionend', settle, { signal });
-    bezel.addEventListener('transitioncancel', settle, { signal });
     if (typeof ResizeObserver === 'undefined') return;
-    this.resizeObserver = new ResizeObserver(entries => {
-      for (const entry of entries) {
-        // Follow the aperture's changing aspect ratio without measuring or reallocating it.
-        // Only the outer wall signals an actual change in the available screen space.
-        if (entry.target === this.mainCanvas) this.mainViewport = entry.contentRect;
-        else dirty();
-      }
-    });
+    this.resizeObserver = new ResizeObserver(dirty);
     this.resizeObserver.observe(this.q('.monitor-wall'));
-    this.resizeObserver.observe(this.mainCanvas);
   }
 
-  private syncCanvasSizes(): void {
+  private syncCanvasSizes(travelMs: number): void {
+    this.cameraMove?.animation.cancel();
+    this.cameraMove = null;
+    const from = this.mainViewport;
     // Batch layout reads before any backing-store writes. Resize only just before painting.
     const main = this.mainCanvas.getBoundingClientRect();
     const minis = this.focused ? [] : this.miniCanvases.map(canvas => canvas.getBoundingClientRect());
@@ -1033,6 +1027,23 @@ export class ConsoleShell {
     this.mainSize = this.syncCanvasSize(this.mainCanvas, main, 1.5, MAIN_PIXEL_LIMIT);
     this.miniSizes = minis.map((rect, i) => this.syncCanvasSize(this.miniCanvases[i], rect, 1));
     this.sizeDirty = false;
+
+    // Lay out the destination once. Move the bezel from the previous aperture
+    // using its center, which is shared by the canvas and the symmetric frame.
+    if (!travelMs || !from?.width || !from.height || !main.width || !main.height ||
+        !this.mainBezel.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const dx = from.left - main.left + (from.width - main.width) / 2;
+    const dy = from.top - main.top + (from.height - main.height) / 2;
+    const animation = this.mainBezel.animate([
+      { transform: `translate(${dx}px,${dy}px) scale(${from.width / main.width},${from.height / main.height})` },
+      { transform: 'translate(0,0) scale(1,1)' },
+    ], { duration: travelMs, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    this.cameraMove = { animation, from };
+    animation.onfinish = () => {
+      if (this.cameraMove?.animation !== animation) return;
+      this.cameraMove = null;
+      this.frozenFrame = '';
+    };
   }
 
   private syncCanvasSize(
@@ -1057,9 +1068,7 @@ export class ConsoleShell {
     return { w, h, scaleX: pxW / (w || 1), scaleY: pxH / (h || 1) };
   }
 
-  /**
-   * Triggers visual push-down mechanical press, halogen backlight flare, and VU needle kick!
-   */
+  /** Mechanical press and VU needle kick. */
   public triggerButtonFlash(dir: ActionDir): void {
     const btn = dir === -1 ? this.minusBtn : this.plusBtn;
     btn.classList.add('is-pressed');
@@ -1113,21 +1122,25 @@ export class ConsoleShell {
       // Also covers a background tab that skipped the intervening phases.
       this.clearHolds();
       this.syncActChrome(snapshot, act);
+      this.syncRuleCard(snapshot);
+      this.onAirLampEl.classList.toggle('is-switching', phase === 'switching');
     }
 
-    if (changed || previous?.ruleCard?.selfTag !== snapshot.ruleCard?.selfTag) this.syncRuleCard(snapshot);
     if (phase === 'rule_card' && snapshot.ruleCard && !isPreview) {
+      if (changed || previous?.ruleCard?.selfTag !== snapshot.ruleCard.selfTag) {
+        this.q('.rule-self').textContent = snapshot.ruleCard.selfTag;
+      }
       const locked = elapsed < (snapshot.ruleCard.skipReadyMs ?? RULE_SKIP_READY_MS);
       if (this.ruleCardEl.disabled !== locked) this.ruleCardEl.disabled = locked;
-      this.ruleTimeEl.style.transform = `scaleX(${Math.max(0, 1 - elapsed / duration)})`;
     }
 
+    let travel = 0;
     if (focused !== this.focused) {
       this.focused = focused;
       // Late joiners have only the remaining portion of this shot to travel.
       const remaining = focused ? duration - elapsed : ZOOM_OUT_MS - elapsed;
       const cutting = phase === 'switching' || phase === 'zoom_in' || phase === 'result';
-      const travel = cutting ? Math.max(0, Math.min(520, remaining)) : phase === 'lobby' ? 420 : 0;
+      travel = cutting ? Math.max(0, Math.min(520, remaining)) : phase === 'lobby' ? 420 : 0;
       this.shellEl.style.setProperty('--travel', `${travel}ms`);
       this.shellEl.classList.toggle('mode-focused', focused);
       this.shellEl.classList.toggle('mode-panorama', !focused);
@@ -1135,7 +1148,7 @@ export class ConsoleShell {
     }
 
     const paintMinis = !focused && (changed || this.sizeDirty || nowMs - this.lastMiniRenderMs >= MINI_INTERVAL_MS);
-    if (this.sizeDirty) this.syncCanvasSizes();
+    if (this.sizeDirty) this.syncCanvasSizes(travel);
     this.updateLiveHud(snapshot, hud, dt);
     if (!isPreview) this.syncMetaUi(snapshot);
     this.renderMainMonitor(snapshot, hud, act, assets, dt, nowMs);
@@ -1150,20 +1163,16 @@ export class ConsoleShell {
     const card = snapshot.ruleCard;
     this.ruleCardEl.hidden = snapshot.isPreview || snapshot.phase !== 'rule_card' || !card;
     if (!card || this.ruleCardEl.hidden) return;
+    // Start both animations at the director's current time, including late joins.
     this.ruleCardEl.style.setProperty('--entry-offset', `-${snapshot.phaseElapsedMs}ms`);
+    this.ruleCardEl.style.setProperty('--rule-duration', `${snapshot.phaseDurationMs}ms`);
     this.ruleCardEl.dataset.act = String(card.actId);
     this.q('.rule-card .rule-cam').textContent = `CAM ${card.actId}`;
-    this.q('.rule-self').textContent = card.selfTag.replace(' · ×2 终局', '');
     this.q<HTMLElement>('.final-badge').hidden = !card.isFinalX2;
-    const split = card.headline.indexOf('，') + 1;
-    this.q('.rule-headline span:first-child').textContent = card.headline.slice(0, split);
-    this.q('.rule-headline span:last-child').textContent = card.headline.slice(split);
-    const [action, consequence] = card.subline.split(' · ');
-    this.q('.rule-subline span:first-child').textContent = action;
-    this.q('.rule-subline span:last-child').textContent = consequence;
+    this.q('.rule-headline').textContent = card.headline;
+    this.q('.rule-subline').textContent = card.subline;
     this.q('.rule-card .rule-minus').textContent = `− ${card.minusVerb}`;
-    this.q('.rule-card .rule-plus').textContent = card.plusVerb.startsWith('长按')
-      ? `长按 + ${card.plusVerb.slice(2)}` : `+ ${card.plusVerb}`;
+    this.q('.rule-card .rule-plus').textContent = plusBadge(card.plusVerb);
   }
 
   private syncActChrome(snapshot: ShowSnapshot, actMod: ActModule): void {
@@ -1176,11 +1185,17 @@ export class ConsoleShell {
       dot.classList.toggle('current', single || index + 1 === snapshot.activeAct);
     });
 
-    // Some acts include the symbol in their label. It already has a dedicated lens.
-    this.minusLabelEl.textContent = actMod.minusLabel.replace(/\s*[−-]$/, '');
-    this.plusLabelEl.textContent = actMod.plusLabel.replace(/\s*\+$/, '');
-    this.minusBtn.setAttribute('aria-label', this.minusLabelEl.textContent);
-    this.plusBtn.setAttribute('aria-label', this.plusLabelEl.textContent);
+    // Keep the hold instruction before the physical + glyph, just like the rule badge.
+    const { minusVerb, plusVerb } = RULE_CARDS[snapshot.activeAct];
+    const plus = plusBadge(plusVerb);
+    const [prefix, action] = plus.split('+');
+    const hold = this.q<HTMLElement>('.arcade-hold');
+    hold.textContent = prefix.trim();
+    hold.hidden = !prefix;
+    this.minusLabelEl.textContent = minusVerb;
+    this.plusLabelEl.textContent = action.trim();
+    this.minusBtn.setAttribute('aria-label', `− ${minusVerb}`);
+    this.plusBtn.setAttribute('aria-label', plus);
 
     // Update 4 quick-danmaku pills
     QUICK_CHATS[snapshot.activeAct].forEach((text, i) => {
@@ -1210,14 +1225,32 @@ export class ConsoleShell {
     });
   }
 
+  private syncArcadeGuide(snapshot: ShowSnapshot, hud: ActHudInfo): void {
+    const hint = snapshot.phase === 'playing' && !snapshot.isPreview ? hud.guideHint?.trim() ?? '' : '';
+    const dir = hint ? hud.suggestedDir ?? 0 : 0;
+    if (dir === this.lastGuideDir && hint === this.lastGuideHint) return;
+
+    if (dir !== this.lastGuideDir) {
+      this.arcadeGuide.dataset.dir = String(dir);
+      this.minusBtn.classList.toggle('is-suggested', dir === -1);
+      this.plusBtn.classList.toggle('is-suggested', dir === 1);
+      this.lastGuideDir = dir;
+    }
+    if (hint !== this.lastGuideHint) {
+      this.arcadeGuideText.textContent = hint;
+      if (Boolean(hint) !== Boolean(this.lastGuideHint)) this.arcadeGuide.hidden = !hint;
+      this.lastGuideHint = hint;
+    }
+  }
+
   private updateLiveHud(snapshot: ShowSnapshot, hud: ActHudInfo, dtMs: number): void {
+    this.syncArcadeGuide(snapshot, hud);
     const seconds = snapshot.showRemainingSec;
     const clock = `${seconds}s`;
     if (this.clockEl.textContent !== clock) this.clockEl.textContent = clock;
     this.clockEl.classList.toggle('is-urgent', seconds <= 10 && snapshot.phase === 'playing');
 
     this.onAirLampEl.classList.toggle('is-danger', hud.danger || hud.rescueOnly);
-    this.onAirLampEl.classList.toggle('is-switching', snapshot.phase === 'switching');
     this.updateVuNeedles(hud, dtMs * 0.001, snapshot.phase === 'playing');
 
     if (this.focused) return;
@@ -1356,8 +1389,16 @@ export class ConsoleShell {
     const ctx = this.mainCtx;
     if (!ctx) return;
 
-    const { width: w, height: h } = this.mainViewport;
+    const size = this.mainSize;
+    let { w, h } = size;
     if (w <= 0 || h <= 0) return;
+    if (this.cameraMove) {
+      // Follow the compositor's eased scale without reading layout or stretching the artwork.
+      const { animation, from } = this.cameraMove;
+      const remaining = 1 - (animation.effect?.getComputedTiming().progress ?? 1);
+      w += (from.width - w) * remaining;
+      h += (from.height - h) * remaining;
+    }
 
     const highlight = snapshot.phase === 'result' ? snapshot.highlights[snapshot.activeAct] : undefined;
     const frame = highlight ? [snapshot.matchId, highlight.roundIndex, highlight.stampText, assets.loadedCount].join('|') : '';
@@ -1365,7 +1406,6 @@ export class ConsoleShell {
     this.frozenFrame = frame;
 
     ctx.save();
-    const size = this.mainSize;
     const moving = w !== size.w || h !== size.h;
     if (moving) ctx.setTransform(this.mainCanvas.width / w, 0, 0, this.mainCanvas.height / h, 0, 0);
     else ctx.setTransform(size.scaleX, 0, 0, size.scaleY, 0, 0);
@@ -1491,6 +1531,7 @@ export class ConsoleShell {
 
   public destroy(): void {
     this.listeners.abort();
+    this.cameraMove?.animation.cancel();
     if (this.guideDialog.open) this.guideDialog.close();
     this.clearHolds();
     window.clearTimeout(this.copyTimer);
