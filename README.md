@@ -108,4 +108,4 @@ src/
 
 ## 📄 License
 
-MIT
+[MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`)
