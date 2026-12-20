@@ -835,6 +835,21 @@ function drawRoundedRectPath(
 const topSafeY = 48;
 const SCROLL_TITLE = '河豚大学 · 毕业記念写真';
 
+// Reuse the current silhouette for both translucent bands, then ink its edge.
+function strokeGlow(ctx: CanvasRenderingContext2D, color: string, edge: number, spread: number): void {
+  const alpha = ctx.globalAlpha;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = alpha * 0.14;
+  ctx.lineWidth = edge + spread * 1.6;
+  ctx.stroke();
+  ctx.globalAlpha = alpha * 0.28;
+  ctx.lineWidth = edge + spread * 0.7;
+  ctx.stroke();
+  ctx.restore();
+}
+
 // Shared by all three cameras. The simulation clock gates standby and the
 // director's interpolated act clock keeps the bob smooth between room packets.
 export function playerLocator(live: boolean, simMs: number, elapsedMs: number, w: number, h: number) {
@@ -867,12 +882,9 @@ export function drawPlayerLocator(
   ctx.lineTo(-24, 29);
   ctx.arc(-24, 14.5, 14.5, Math.PI / 2, Math.PI * 1.5);
   ctx.closePath();
-  ctx.shadowColor = '#ff9700cc';
-  ctx.shadowBlur = 7;
-  ctx.shadowOffsetY = 3;
+  strokeGlow(ctx, '#ff9700', 3 / scale, 7);
   ctx.fillStyle = '#ffe45e';
   ctx.fill();
-  ctx.shadowColor = 'transparent';
   ctx.strokeStyle = ctx.fillStyle = INK;
   ctx.lineWidth = 3 / scale;
   ctx.stroke();
@@ -885,19 +897,47 @@ export function drawPlayerLocator(
   ctx.restore();
 }
 
-function paintScroll(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number): void {
+const SCROLL_EM = 96;
+let scrollTitle: { canvas: HTMLCanvasElement; advance: number } | undefined;
+
+function drawScrollLetters(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, maxWidth?: number): number {
   ctx.save();
   ctx.translate(x, y);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const size = Math.min(height, width / 10.8);
   ctx.font = `900 ${size}px "STKaiti", "KaiTi", "Kaiti SC", "Yu Mincho", serif`;
   ctx.fillStyle = ctx.strokeStyle = '#281d29';
   ctx.lineWidth = size * 0.032;
   ctx.lineJoin = 'round';
+  const width = maxWidth ?? ctx.measureText(SCROLL_TITLE).width;
   ctx.strokeText(SCROLL_TITLE, 0, 0, width);
   ctx.fillText(SCROLL_TITLE, 0, 0, width);
   ctx.restore();
+  return width;
+}
+
+function paintScroll(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number): void {
+  const size = Math.min(height, width / 10.8);
+  if (size <= 0) return;
+  // Rasterize once at print resolution. The zoom gag only scales the finished lettering.
+  if (!scrollTitle && typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = (SCROLL_TITLE.length + 1) * SCROLL_EM;
+    canvas.height = SCROLL_EM * 1.5;
+    const ink = canvas.getContext('2d');
+    if (ink) {
+      const advance = drawScrollLetters(ink, canvas.width / 2, canvas.height / 2, SCROLL_EM);
+      scrollTitle = { canvas, advance };
+    }
+  }
+  if (!scrollTitle) {
+    drawScrollLetters(ctx, x, y, size, width);
+    return;
+  }
+  const { canvas, advance } = scrollTitle;
+  const scale = size / SCROLL_EM;
+  const dw = canvas.width * Math.min(scale, width / advance), dh = canvas.height * scale;
+  ctx.drawImage(canvas, x - dw / 2, y - dh / 2, dw, dh);
 }
 
 function drawBackdrop(
@@ -1229,20 +1269,17 @@ function drawBowingPhotoFrame(
   const borderW = isMain ? Math.max(8, frameW * 0.02) : 4;
   ctx.lineJoin = 'round';
 
-  // Black ink shadow backing
-  ctx.save();
-  if (isMain && load) {
-    ctx.shadowColor = overloadAmt ? '#ff1431' : '#ffad00';
-    ctx.shadowBlur = (isPerfect ? 17 : 28) + 6 * Math.sin(timeSec * 21);
-  }
+  // The pulsing bands, ink and matte all follow the same bowed path.
   traceBowedBox(borderW * 0.55, bulge);
+  if (isMain && load) {
+    const spread = (isPerfect ? 17 : 28) + 6 * Math.sin(timeSec * 21);
+    strokeGlow(ctx, overloadAmt ? '#ff1431' : '#ffad00', borderW + 5, spread);
+  }
   ctx.lineWidth = borderW + 5;
   ctx.strokeStyle = INK;
   ctx.stroke();
-  ctx.restore();
 
   // Main Polaroid frame color (turns screaming crimson when overloaded, gold on perfect!)
-  traceBowedBox(borderW * 0.55, bulge);
   ctx.lineWidth = borderW;
   if (overloadAmt > 0) {
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 22);
@@ -2623,11 +2660,18 @@ function drawFishCallout(
   ctx.strokeText(label, 0, 2, 138);
   ctx.fillText(label, 0, 2, 138);
   if (star) {
+    const starX = Math.sin(t * 5) * 72;
+    ctx.fillStyle = '#fffa8133';
+    ctx.beginPath();
+    ctx.arc(starX, -23, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fffa8177';
+    ctx.beginPath();
+    ctx.arc(starX, -23, 13, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#ffffed';
-    ctx.shadowColor = '#fffa81';
-    ctx.shadowBlur = 10;
     ctx.font = '900 36px serif';
-    ctx.fillText('✦', Math.sin(t * 5) * 72, -23);
+    ctx.fillText('✦', starX, -23);
   }
   ctx.restore();
 }
@@ -2648,16 +2692,14 @@ function drawZoomFinder(
     ctx.lineTo(sx * halfW, sy * halfH);
     ctx.lineTo(sx * halfW, sy * (halfH - length));
   }
+  strokeGlow(ctx, '#ff0014', 10 * scale, 14 * scale);
   ctx.lineWidth = 15 * scale;
   ctx.strokeStyle = '#fff9df';
   ctx.stroke();
-  ctx.shadowColor = '#ff0014';
-  ctx.shadowBlur = 14;
   ctx.strokeStyle = '#ed002d';
   ctx.lineWidth = 10 * scale;
   ctx.stroke();
   ctx.scale(scale, scale);
-  ctx.shadowBlur = 0;
   ctx.beginPath();
   ctx.arc(0, 0, 24, 0, 2 * Math.PI);
   for (let i = 0; i < 4; i++) {

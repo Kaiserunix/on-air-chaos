@@ -23,8 +23,7 @@ export class CrtOverlayRenderer {
   private scanlineCanvas: HTMLCanvasElement | null = null;
   private grainCanvas: HTMLCanvasElement | null = null;
   private snowCanvas: HTMLCanvasElement | null = null;
-  private scanlinePatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern | null>();
-  private grainPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>();
+  private readonly glassCache = new Map<string, HTMLCanvasElement>();
   private danmakuTracks = new Map<string, DanmakuTrack>();
   private nextLane = 0;
 
@@ -97,55 +96,64 @@ export class CrtOverlayRenderer {
     this.snowCanvas = snow;
   }
 
-  private getScanlinePattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
-    if (!this.scanlineCanvas) return null;
-    if (this.scanlinePatterns.has(ctx)) {
-      return this.scanlinePatterns.get(ctx) ?? null;
-    }
-    const pat = ctx.createPattern(this.scanlineCanvas, 'repeat');
-    this.scanlinePatterns.set(ctx, pat);
-    return pat;
-  }
-
-  /**
-   * Restrained CRT glass finish: light scanlines, corner vignette,
-   * outer edge RGB phosphor fringe, and soft curved tube specular sheen.
-   */
   public drawCrtGlass(
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
     opts: CrtGlassOptions
   ): void {
+    if (w <= 0 || h <= 0) return;
     const isMini = Boolean(opts.isMini);
-    ctx.save();
+    const key = `${w}x${h}:${isMini}`;
+    let glass = this.glassCache.get(key);
+    // Match the destination backing store even when only the display DPR changed.
+    if (!glass || glass.width !== ctx.canvas.width || glass.height !== ctx.canvas.height) {
+      glass = document.createElement('canvas');
+      glass.width = ctx.canvas.width;
+      glass.height = ctx.canvas.height;
+      const layer = glass.getContext('2d');
+      if (!layer) return;
+      layer.scale(glass.width / w, glass.height / h);
+      this.bakeGlass(layer, w, h, isMini);
+      this.glassCache.set(key, glass);
+      // The two tubes, main monitor and result photos share this renderer.
+      if (this.glassCache.size > 4) this.glassCache.delete(this.glassCache.keys().next().value!);
+    }
+    ctx.drawImage(glass, 0, 0, w, h);
 
-    // 1. Cached horizontal scanlines (kept light so sprites stay vibrant & razor-sharp)
-    const pattern = this.getScanlinePattern(ctx);
+    if (isMini || !(opts.danger || opts.rescueOnly)) return;
+    const pulse = 0.5 + 0.5 * Math.sin(opts.timeSec * (opts.rescueOnly ? 18 : 13));
+    const band = Math.min(12, w * 0.025, h * 0.025);
+    ctx.save();
+    ctx.strokeStyle = opts.rescueOnly ? '#ffc424' : '#ed1738';
+    ctx.globalAlpha = 0.07 + pulse * 0.1;
+    ctx.lineWidth = band;
+    ctx.strokeRect(band / 2, band / 2, w - band, h - band);
+    ctx.globalAlpha = 0.14 + pulse * 0.2;
+    ctx.lineWidth = band / 3;
+    ctx.strokeRect(band / 4, band / 4, w - band / 2, h - band / 2);
+    ctx.restore();
+  }
+
+  private bakeGlass(ctx: CanvasRenderingContext2D, w: number, h: number, isMini: boolean): void {
+    const pattern = this.scanlineCanvas && ctx.createPattern(this.scanlineCanvas, 'repeat');
     if (pattern) {
       ctx.globalAlpha = isMini ? 0.32 : 0.42;
       ctx.fillStyle = pattern;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 2. Very light animated analog grain on main screen only
+    // A static phosphor texture on the main tube.
     if (!isMini && this.grainCanvas) {
-      const gx = -((Math.floor(opts.timeSec * 14) * 19) % 64);
-      const gy = -((Math.floor(opts.timeSec * 11) * 13) % 64);
-      // A single pattern fill keeps the focused, full-width tube inexpensive.
-      const grain = this.grainPatterns.get(ctx) ?? ctx.createPattern(this.grainCanvas, 'repeat');
+      const grain = ctx.createPattern(this.grainCanvas, 'repeat');
       if (grain) {
-        this.grainPatterns.set(ctx, grain);
-        ctx.save();
-        ctx.translate(gx, gy);
         ctx.globalAlpha = 0.18;
         ctx.fillStyle = grain;
-        ctx.fillRect(-gx, -gy, w, h);
-        ctx.restore();
+        ctx.fillRect(0, 0, w, h);
       }
     }
 
-    // 3. Subtle CRT edge chromatic fringe (cyan left, warm magenta right, gold top/bottom tint)
+    // Subtle CRT edge chromatic fringe (cyan left, warm magenta right)
     ctx.globalAlpha = isMini ? 0.28 : 0.36;
     const edgeW = Math.max(6, Math.min(18, w * 0.02));
     const leftGrad = ctx.createLinearGradient(0, 0, edgeW, 0);
@@ -160,7 +168,7 @@ export class CrtOverlayRenderer {
     ctx.fillStyle = rightGrad;
     ctx.fillRect(w - edgeW, 0, edgeW, h);
 
-    // 4. Curved tube corner vignette (clear center, warm deep bezel corners)
+    // Curved tube corner vignette (clear center, warm deep bezel corners)
     ctx.globalAlpha = 1;
     const cx = w * 0.5;
     const cy = h * 0.5;
@@ -172,7 +180,7 @@ export class CrtOverlayRenderer {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // 5. Curved glass top-left specular reflection highlight
+    // Curved glass top-left specular reflection highlight
     const sheen = ctx.createLinearGradient(0, 0, w * 0.52, h * 0.44);
     sheen.addColorStop(0, 'rgba(255, 252, 240, 0.11)');
     sheen.addColorStop(0.28, 'rgba(255, 252, 240, 0.03)');
@@ -192,23 +200,6 @@ export class CrtOverlayRenderer {
     ctx.moveTo(w * 0.06, 2);
     ctx.quadraticCurveTo(w * 0.5, 0, w * 0.94, 2);
     ctx.stroke();
-
-    // 6. Subtle danger / rescue frame border pulse (kept to edges so faces stay clear)
-    if (!isMini && (opts.danger || opts.rescueOnly)) {
-      const pulse = 0.5 + 0.5 * Math.sin(opts.timeSec * (opts.rescueOnly ? 18 : 13));
-      const borderGrad = ctx.createRadialGradient(cx, cy, outerR * 0.62, cx, cy, outerR * 1.02);
-      if (opts.rescueOnly) {
-        borderGrad.addColorStop(0, 'rgba(255, 210, 40, 0)');
-        borderGrad.addColorStop(1, `rgba(255, 196, 36, ${0.14 + pulse * 0.18})`);
-      } else {
-        borderGrad.addColorStop(0, 'rgba(255, 36, 36, 0)');
-        borderGrad.addColorStop(1, `rgba(255, 36, 28, ${0.14 + pulse * 0.2})`);
-      }
-      ctx.fillStyle = borderGrad;
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    ctx.restore();
   }
 
   /** A single tracking tear at the cut. The following rule card owns the text. */

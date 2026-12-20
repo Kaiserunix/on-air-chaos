@@ -176,6 +176,9 @@ button:disabled { cursor: wait; opacity: .6; }
   height: 100%;
 }
 
+/* Keep the frozen shot in proportion until the zoom-out settles and it is repainted. */
+[data-phase="result"] .main-crt-canvas { object-fit: cover; }
+
 .side-monitors {
   min-width: 0;
   min-height: 0;
@@ -539,7 +542,7 @@ button:disabled { cursor: wait; opacity: .6; }
   background: linear-gradient(130deg,#352033,#171322 65%,#2c1927);
   box-shadow: 0 0 0 4px #170f18, 0 18px 56px #090310ce;
 }
-.guide-dialog::backdrop { background: #100a16c9; backdrop-filter: blur(3px); }
+.guide-dialog::backdrop { background: #100a16d1; }
 .guide-sheet {
   display: grid;
   grid-template-rows: auto minmax(0,1fr) auto;
@@ -1700,8 +1703,7 @@ button:disabled { cursor: wait; opacity: .6; }
   align-items: center;
   justify-content: center;
   padding: 12px;
-  background: rgba(14, 10, 8, 0.63);
-  backdrop-filter: blur(2px);
+  background: rgba(14, 10, 8, 0.69);
   opacity: 0;
   pointer-events: none;
   transition: opacity 160ms ease;
@@ -2265,7 +2267,7 @@ button:disabled { cursor: wait; opacity: .6; }
   color: #fff3d5;
   box-shadow: 0 0 0 4px #1a1011, 0 12px 50px #000b;
 }
-.rank-dialog::backdrop { background: #100c11b5; backdrop-filter: blur(3px); }
+.rank-dialog::backdrop { background: #100c11c4; }
 .rank-sheet { padding: 0 14px 15px; background: linear-gradient(#281b20a6,#0c0b10e8),var(--metal); }
 .rank-sheet header, .rank-personal { display: flex; align-items: center; justify-content: space-between; }
 .rank-sheet header { padding: 14px 0; }

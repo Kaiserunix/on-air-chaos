@@ -18,6 +18,9 @@ import { QUICK_CHATS, RULE_SKIP_READY_MS, ZOOM_OUT_MS } from '../engine/director
 import { CrtOverlayRenderer } from './crtOverlay';
 import { ResultModal } from './ResultModal';
 
+const MAIN_PIXEL_LIMIT = 1_350_000;
+const MINI_INTERVAL_MS = 110;
+
 const DIRECTIVES: Record<ActId, string> = {
   1: '鼓大脸·别挤爆!',
   2: '灭蜡烛·保假发!',
@@ -126,7 +129,13 @@ interface MiniSlotCache {
   camId: ActId | 0;
   renderedHighlightRef: ActSnapshot | undefined;
   renderedAssetCount: number;
-  lastRenderMs: number;
+}
+
+interface CanvasSize {
+  w: number;
+  h: number;
+  scaleX: number;
+  scaleY: number;
 }
 
 function escapeHtml(str: string): string {
@@ -204,11 +213,17 @@ export class ConsoleShell {
   private clockSecAccum = 0;
 
   private miniCache: [MiniSlotCache, MiniSlotCache] = [
-    { camId: 0, renderedHighlightRef: undefined, renderedAssetCount: -1, lastRenderMs: 0 },
-    { camId: 0, renderedHighlightRef: undefined, renderedAssetCount: -1, lastRenderMs: 0 },
+    { camId: 0, renderedHighlightRef: undefined, renderedAssetCount: -1 },
+    { camId: 0, renderedHighlightRef: undefined, renderedAssetCount: -1 },
   ];
+  private lastMiniRenderMs = -Infinity;
 
   private buttonFlashTimers: Record<ActionDir, number | null> = { '-1': null, '1': null };
+  private vuVisible = false;
+  private vuAngleL = NaN;
+  private vuAngleR = NaN;
+  private lastVuRatio = 0;
+  private vuWaveUntil = 0;
   private vuLevelL = 0.25;
   private vuLevelR = 0.22;
   private vuKick = 0;
@@ -981,42 +996,65 @@ export class ConsoleShell {
     }, 2200);
   }
 
-  // Measure before painting. A ResizeObserver that writes width/height after
-  // the frame would clear a live canvas (and erase frozen highlights).
-  private readonly sizes = new WeakMap<HTMLCanvasElement, { w: number; h: number; dpr: number }>();
+  private mainSize!: CanvasSize;
+  private mainViewport!: DOMRectReadOnly;
+  private miniSizes: CanvasSize[] = [];
   private frozenFrame = '';
 
   private setupResizeObserver(): void {
     const dirty = () => { this.sizeDirty = true; };
-    window.addEventListener('resize', dirty, { signal: this.listeners.signal });
+    const { signal } = this.listeners;
+    window.addEventListener('resize', dirty, { signal });
+    const bezel = this.q<HTMLElement>('.main-monitor-bezel');
+    const settle = (event: TransitionEvent) => {
+      if (event.target === bezel && event.propertyName === 'transform') dirty();
+    };
+    bezel.addEventListener('transitionend', settle, { signal });
+    bezel.addEventListener('transitioncancel', settle, { signal });
     if (typeof ResizeObserver === 'undefined') return;
-    this.resizeObserver = new ResizeObserver(dirty);
-    for (const canvas of [this.mainCanvas, ...this.miniCanvases]) {
-      this.resizeObserver.observe(canvas);
-    }
+    this.resizeObserver = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        // Follow the aperture's changing aspect ratio without measuring or reallocating it.
+        // Only the outer wall signals an actual change in the available screen space.
+        if (entry.target === this.mainCanvas) this.mainViewport = entry.contentRect;
+        else dirty();
+      }
+    });
+    this.resizeObserver.observe(this.q('.monitor-wall'));
+    this.resizeObserver.observe(this.mainCanvas);
   }
 
-  private syncCanvasSize(canvas: HTMLCanvasElement, maxDpr: number) {
-    const cached = this.sizes.get(canvas);
-    if (cached && !this.sizeDirty) return cached;
-    const { width: w, height: h } = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-    const pxW = Math.max(1, Math.round(w * dpr));
-    const pxH = Math.max(1, Math.round(h * dpr));
+  private syncCanvasSizes(): void {
+    // Batch layout reads before any backing-store writes. Resize only just before painting.
+    const main = this.mainCanvas.getBoundingClientRect();
+    const minis = this.focused ? [] : this.miniCanvases.map(canvas => canvas.getBoundingClientRect());
+    this.vuVisible = this.q<HTMLElement>('.vu-meter-box').offsetWidth > 0;
+    this.mainViewport = main;
+    this.mainSize = this.syncCanvasSize(this.mainCanvas, main, 1.5, MAIN_PIXEL_LIMIT);
+    this.miniSizes = minis.map((rect, i) => this.syncCanvasSize(this.miniCanvases[i], rect, 1));
+    this.sizeDirty = false;
+  }
+
+  private syncCanvasSize(
+    canvas: HTMLCanvasElement, { width: w, height: h }: DOMRectReadOnly, maxDpr: number, maxPixels = Infinity
+  ): CanvasSize {
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(maxPixels / (w * h)));
+    const pxW = Math.max(1, Math.min(maxPixels, Math.floor(w * dpr)));
+    const pxH = Math.max(1, Math.min(Math.floor(maxPixels / pxW), Math.floor(h * dpr)));
     if (canvas.width !== pxW || canvas.height !== pxH) {
+      // Shrink first on rotation so even the intermediate buffer stays within budget.
+      if (canvas.height > pxH) canvas.height = pxH;
       if (canvas.width !== pxW) canvas.width = pxW;
       if (canvas.height !== pxH) canvas.height = pxH;
       const slot = this.miniCanvases.indexOf(canvas);
       if (slot >= 0) {
         this.miniCache[slot].renderedHighlightRef = undefined;
-        this.miniCache[slot].lastRenderMs = 0;
       } else {
         this.frozenFrame = '';
       }
     }
-    const size = { w, h, dpr };
-    this.sizes.set(canvas, size);
-    return size;
+    // Cover the exact integer buffer while retaining CSS coordinates for all acts.
+    return { w, h, scaleX: pxW / (w || 1), scaleY: pxH / (h || 1) };
   }
 
   /**
@@ -1075,8 +1113,6 @@ export class ConsoleShell {
       // Also covers a background tab that skipped the intervening phases.
       this.clearHolds();
       this.syncActChrome(snapshot, act);
-      this.sizeDirty = true;
-      for (const cache of this.miniCache) cache.lastRenderMs = 0;
     }
 
     if (changed || previous?.ruleCard?.selfTag !== snapshot.ruleCard?.selfTag) this.syncRuleCard(snapshot);
@@ -1097,15 +1133,16 @@ export class ConsoleShell {
       this.shellEl.classList.toggle('mode-panorama', !focused);
       this.sizeDirty = true;
     }
-    if (phase === 'zoom_in' || phase === 'switching' || (phase === 'result' && elapsed < ZOOM_OUT_MS)) {
-      this.sizeDirty = true;
-    }
 
+    const paintMinis = !focused && (changed || this.sizeDirty || nowMs - this.lastMiniRenderMs >= MINI_INTERVAL_MS);
+    if (this.sizeDirty) this.syncCanvasSizes();
     this.updateLiveHud(snapshot, hud, dt);
     if (!isPreview) this.syncMetaUi(snapshot);
     this.renderMainMonitor(snapshot, hud, act, assets, dt, nowMs);
-    if (!focused) this.renderMiniMonitors(snapshot, assets, dt, nowMs);
-    this.sizeDirty = false;
+    if (paintMinis) {
+      this.lastMiniRenderMs = nowMs;
+      this.renderMiniMonitors(snapshot, assets, dt);
+    }
     this.resultModal.update(snapshot, assets);
   }
 
@@ -1179,26 +1216,10 @@ export class ConsoleShell {
     if (this.clockEl.textContent !== clock) this.clockEl.textContent = clock;
     this.clockEl.classList.toggle('is-urgent', seconds <= 10 && snapshot.phase === 'playing');
 
-    // In-world gauges and status text belong to the act. Feed only the hardware here.
-    const ratio = Math.max(0, Math.min(1, hud.meterRatio));
     this.onAirLampEl.classList.toggle('is-danger', hud.danger || hud.rescueOnly);
     this.onAirLampEl.classList.toggle('is-switching', snapshot.phase === 'switching');
+    this.updateVuNeedles(hud, dtMs * 0.001, snapshot.phase === 'playing');
 
-    // Animate analog VU needles smoothly with meter tension + button press spikes
-    const dtSec = dtMs * 0.001;
-    this.vuKick = Math.max(0, this.vuKick - dtSec * 3.2);
-    const waveL = Math.sin(this.clockSecAccum * 11.3) * 0.09 + Math.sin(this.clockSecAccum * 23.1) * 0.04;
-    const waveR = Math.cos(this.clockSecAccum * 9.7) * 0.09 + Math.sin(this.clockSecAccum * 19.4) * 0.05;
-    const targetL = Math.max(0.06, Math.min(1, 0.14 + ratio * 0.62 + this.vuKick * 0.42 + (hud.danger ? 0.16 : 0) + waveL));
-    const targetR = Math.max(0.06, Math.min(1, 0.12 + ratio * 0.58 + this.vuKick * 0.36 + (hud.danger ? 0.18 : 0) + waveR));
-    const smooth = 1 - Math.exp(-dtSec * 14);
-    this.vuLevelL += (targetL - this.vuLevelL) * smooth;
-    this.vuLevelR += (targetR - this.vuLevelR) * smooth;
-
-    const degL = -50 + this.vuLevelL * 100;
-    const degR = -50 + this.vuLevelR * 100;
-    this.vuNeedleLeft.style.transform = `rotate(${degL.toFixed(1)}deg)`;
-    this.vuNeedleRight.style.transform = `rotate(${degR.toFixed(1)}deg)`;
     if (this.focused) return;
     const frameSec = Math.floor((snapshot.phase === 'lobby' ? snapshot.phaseElapsedMs : snapshot.matchElapsedMs) / 1000);
     this.miniTimeLabels.forEach((label, i) => {
@@ -1206,6 +1227,36 @@ export class ConsoleShell {
       const time = `23:${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
       if (label.textContent !== time) label.textContent = time;
     });
+  }
+
+  private updateVuNeedles(hud: ActHudInfo, dtSec: number, live: boolean): void {
+    this.vuKick = Math.max(0, this.vuKick - dtSec * 3.2);
+    if (!this.vuVisible || document.hidden) return;
+
+    const ratio = Math.max(0, Math.min(1, hud.meterRatio));
+    const t = this.clockSecAccum;
+    // Bridge the gaps between remote samples, then let a steady meter settle.
+    if (ratio !== this.lastVuRatio || this.vuKick > 0) this.vuWaveUntil = t + 0.2;
+    this.lastVuRatio = ratio;
+    const signal = live && (t < this.vuWaveUntil || hud.danger);
+    const waveL = signal ? Math.sin(t * 11.3) * 0.09 + Math.sin(t * 23.1) * 0.04 : 0;
+    const waveR = signal ? Math.cos(t * 9.7) * 0.09 + Math.sin(t * 19.4) * 0.05 : 0;
+    const targetL = Math.max(0.06, Math.min(1, 0.14 + ratio * 0.62 + this.vuKick * 0.42 + (hud.danger ? 0.16 : 0) + waveL));
+    const targetR = Math.max(0.06, Math.min(1, 0.12 + ratio * 0.58 + this.vuKick * 0.36 + (hud.danger ? 0.18 : 0) + waveR));
+    const smooth = 1 - Math.exp(-dtSec * 14);
+    this.vuLevelL += (targetL - this.vuLevelL) * smooth;
+    this.vuLevelR += (targetR - this.vuLevelR) * smooth;
+
+    const degL = Math.round(this.vuLevelL * 200) / 2 - 50;
+    const degR = Math.round(this.vuLevelR * 200) / 2 - 50;
+    if (degL !== this.vuAngleL) {
+      this.vuAngleL = degL;
+      this.vuNeedleLeft.style.transform = `rotate(${degL}deg)`;
+    }
+    if (degR !== this.vuAngleR) {
+      this.vuAngleR = degR;
+      this.vuNeedleRight.style.transform = `rotate(${degR}deg)`;
+    }
   }
 
   private syncMetaUi(snapshot: ShowSnapshot): void {
@@ -1305,7 +1356,7 @@ export class ConsoleShell {
     const ctx = this.mainCtx;
     if (!ctx) return;
 
-    const { w, h, dpr } = this.syncCanvasSize(this.mainCanvas, window.innerWidth < 640 ? 3 : 2);
+    const { width: w, height: h } = this.mainViewport;
     if (w <= 0 || h <= 0) return;
 
     const highlight = snapshot.phase === 'result' ? snapshot.highlights[snapshot.activeAct] : undefined;
@@ -1314,7 +1365,10 @@ export class ConsoleShell {
     this.frozenFrame = frame;
 
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const size = this.mainSize;
+    const moving = w !== size.w || h !== size.h;
+    if (moving) ctx.setTransform(this.mainCanvas.width / w, 0, 0, this.mainCanvas.height / h, 0, 0);
+    else ctx.setTransform(size.scaleX, 0, 0, size.scaleY, 0, 0);
     ctx.fillStyle = '#14100d';
     ctx.fillRect(0, 0, w, h);
 
@@ -1336,8 +1390,9 @@ export class ConsoleShell {
       this.crt.drawSwitchStatic(ctx, w, h, progress);
     }
 
-    // Restrained CRT glass post-finish
-    this.crt.drawCrtGlass(ctx, w, h, {
+    // Keep one glass texture throughout the move, independent of the act's viewport.
+    if (moving) ctx.setTransform(size.scaleX, 0, 0, size.scaleY, 0, 0);
+    this.crt.drawCrtGlass(ctx, size.w, size.h, {
       isMini: false,
       danger: hud.danger && snapshot.phase === 'playing',
       rescueOnly: hud.rescueOnly && snapshot.phase === 'playing',
@@ -1350,8 +1405,7 @@ export class ConsoleShell {
   private renderMiniMonitors(
     snapshot: ShowSnapshot,
     assets: AssetBundle,
-    dtMs: number,
-    nowMs: number
+    dtMs: number
   ): void {
     const otherActs: [ActId, ActId] =
       snapshot.activeAct === 1
@@ -1362,7 +1416,6 @@ export class ConsoleShell {
 
     for (let slot = 0; slot < 2; slot++) {
       const camId = otherActs[slot];
-      const canvas = this.miniCanvases[slot];
       const ctx = this.miniCtxs[slot];
       const cache = this.miniCache[slot];
 
@@ -1370,13 +1423,12 @@ export class ConsoleShell {
       if (cache.camId !== camId) {
         cache.camId = camId;
         cache.renderedHighlightRef = undefined;
-        cache.lastRenderMs = 0;
         const mod = this.acts[camId];
         this.miniCamLabels[slot].textContent = mod.camLabel || `STUDIO CAM ${camId}`;
       }
 
       if (!ctx) continue;
-      const { w, h, dpr } = this.syncCanvasSize(canvas, 2);
+      const { w, h, scaleX, scaleY } = this.miniSizes[slot];
       if (w <= 0 || h <= 0) continue;
 
       const isFinishedAct =
@@ -1393,10 +1445,9 @@ export class ConsoleShell {
         }
         cache.renderedHighlightRef = highlight;
         cache.renderedAssetCount = assets.loadedCount;
-        cache.lastRenderMs = nowMs;
 
         ctx.save();
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
         ctx.fillStyle = '#14100d';
         ctx.fillRect(0, 0, w, h);
         try {
@@ -1409,13 +1460,10 @@ export class ConsoleShell {
         continue;
       }
 
-      // Live standby mini preview throttled to ~9fps (110ms) for silky 60fps mobile
-      if (nowMs - cache.lastRenderMs < 110) continue;
-      cache.lastRenderMs = nowMs;
       cache.renderedHighlightRef = undefined;
 
       ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       ctx.fillStyle = '#14100d';
       ctx.fillRect(0, 0, w, h);
 

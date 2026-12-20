@@ -1888,6 +1888,65 @@ function drawCrownGraphic(
   ctx.restore();
 }
 
+function drawSneezeFlush(ctx: CanvasRenderingContext2D, flush: number, drawW: number, drawH: number): void {
+  // Work in emperor.png pixels so the blush follows the head through the windup squash.
+  ctx.save();
+  ctx.translate(-drawW * 0.5, -drawH * 0.62);
+  ctx.scale(drawW / 448, drawH / 348);
+  ctx.globalAlpha *= flush;
+  const pulse = 0.5 + 0.5 * Math.sin(flush * Math.PI * 6);
+
+  // A single wash across the brow and jaw, then hotter patches on the cheeks.
+  ctx.fillStyle = '#b600684d';
+  ctx.beginPath();
+  ctx.ellipse(265, 77, 50, 46, 0, 0, Math.PI * 2);
+  ctx.moveTo(305, 125);
+  ctx.ellipse(236, 125, 69, 39, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ff053b99';
+  ctx.beginPath();
+  ctx.ellipse(182, 117, 10, 14, 0.38, 0, Math.PI * 2);
+  ctx.moveTo(306, 131);
+  ctx.ellipse(291, 131, 15, 10 + 3 * pulse, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Paired steam clouds pulse clear of the painted sweat drops and crown.
+  ctx.fillStyle = '#fff8e9';
+  ctx.strokeStyle = '#562034';
+  ctx.lineWidth = 5;
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side < 0 ? 154 : 354, 84);
+    ctx.scale(side, 1);
+    ctx.translate(12 * pulse, -18 * pulse);
+    ctx.beginPath();
+    ctx.arc(-11, 2, 5, 0, Math.PI * 2);
+    ctx.moveTo(0, -13);
+    ctx.bezierCurveTo(-18, -18, -12, -40, 3, -36);
+    ctx.bezierCurveTo(10, -55, 34, -43, 28, -30);
+    ctx.bezierCurveTo(48, -20, 28, 1, 17, -11);
+    ctx.quadraticCurveTo(9, -3, 0, -13);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.translate(297, 54);
+  ctx.rotate(0.32);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 5.5;
+  ctx.strokeStyle = '#c31338';
+  const arm = 11 + pulse * 5;
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    ctx.moveTo(4, arm);
+    ctx.quadraticCurveTo(4, 4, arm, 4);
+    ctx.rotate(Math.PI / 2);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawEmperorGraphic(
   ctx: CanvasRenderingContext2D,
   assets: AssetBundle,
@@ -1908,8 +1967,8 @@ function drawEmperorGraphic(
 
   const empImg = assets.get('emperor');
   if (isSpriteReady(empImg)) {
-    if (flush > 0) ctx.filter = `hue-rotate(${-63 * flush}deg) saturate(${1 + flush * 1.25})`;
-    drawSpriteContained(ctx, empImg, 0, 0, 148, 128, 0.62);
+    const { drawW, drawH } = drawSpriteContained(ctx, empImg, 0, 0, 148, 128, 0.62);
+    if (flush > 0) drawSneezeFlush(ctx, flush, drawW, drawH);
   } else {
     ctx.strokeStyle = '#141414';
     ctx.lineWidth = 3.5;

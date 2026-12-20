@@ -35,7 +35,15 @@ const SWITCH_DURATION_MS = ZOOM_OUT_MS + ZOOM_IN_MS;
 const RULE_CARD_MS = 2300;
 export const RULE_SKIP_READY_MS = 550;
 const SYNC_INTERVAL_MS = 66; // ~15Hz authoritative broadcast
+const MIN_RENDER_MS = 14.5;
 const PREVIEW_LOOP_MS = 3_000;
+const ACT_IDS = [1, 2, 3] as const;
+
+// Keep the existing wire keys. Live updates may omit unchanged cameras and highlights.
+type ShowUpdate = Omit<SyncedShowPacket, 'actStates' | 'highlights'> & {
+  actStates: Partial<SyncedShowPacket['actStates']>;
+  highlights?: SyncedShowPacket['highlights'];
+};
 
 const RULE_CARDS: Record<ActId, Omit<RuleCard, 'selfTag' | 'skipReadyMs'>> = {
   1: {
@@ -226,6 +234,9 @@ export class GameDirector {
   private mySeatId: SeatId = 0;
   private actStates: Record<ActId, any> = { 1: null, 2: null, 3: null };
   private highlights: Partial<Record<ActId, ActSnapshot>> = {};
+  private highlightsVersion = 0;
+  private lastBroadcastHighlightsVersion = -1;
+  private remoteHumanPeers: Map<string, number> | null = null;
   private danmaku: ChatDanmaku[] = [];
   private leaderboard: LeaderboardRow[] = [];
   private personalBest = 0;
@@ -301,6 +312,8 @@ export class GameDirector {
       onRoomCodeChange: (code, online) => {
         this.roomCode = code;
         this.isOnline = online;
+        // Online rooms announce their code before delivering the first roster.
+        if (online) this.remoteHumanPeers = null;
         if (online && this.isHost) {
           // Preserve the provisional local player's position and score when auth resolves.
           this.seats[this.mySeatId].playerId = this.bridge.getMyPlayerId();
@@ -370,6 +383,7 @@ export class GameDirector {
         if (!target || target === this.roomCode) return;
         // Don't advertise the previous room's live show during discovery.
         this.resetShow('medley', 'lobby');
+        this.remoteHumanPeers = null;
         this.hasSyncedRemoteOnce = false;
         this.lastRemoteSfxSeq = -1;
         await this.bridge.joinRoom(target);
@@ -391,13 +405,29 @@ export class GameDirector {
       void this.bridge.connect();
     }
 
-    const tick = (nowMs: number) => {
+    // Keep presentation time independent of the simulation clock, which can also
+    // be reset by input and host migration between animation callbacks.
+    let lastRenderMs = this.lastFrameMs;
+    let renderedPhase = this.phase;
+    let renderedAct = this.activeAct;
+    let renderedMatch = this.matchId;
+    const advanceFrame = (nowMs: number, background: boolean) => {
       const rawDt = Math.max(0, nowMs - this.lastFrameMs);
       this.lastFrameMs = Math.max(nowMs, this.lastFrameMs);
-      const dtMs = Math.min(80, rawDt);
-      this.step(this.isPreview ? dtMs : rawDt, nowMs);
-      this.renderCurrentFrame(dtMs);
+      this.step(this.isPreview ? Math.min(80, rawDt) : rawDt, nowMs);
 
+      const elapsedMs = Math.max(0, nowMs - lastRenderMs);
+      const cut = renderedPhase !== this.phase || renderedAct !== this.activeAct || renderedMatch !== this.matchId;
+      if (!cut && (background || elapsedMs < MIN_RENDER_MS)) return;
+      lastRenderMs = nowMs;
+      renderedPhase = this.phase;
+      renderedAct = this.activeAct;
+      renderedMatch = this.matchId;
+      this.renderCurrentFrame(Math.min(80, elapsedMs));
+    };
+
+    const tick = (nowMs: number) => {
+      advanceFrame(nowMs, false);
       this.rafId = window.requestAnimationFrame(tick);
     };
     this.rafId = window.requestAnimationFrame(tick);
@@ -407,15 +437,7 @@ export class GameDirector {
       this.bgFallbackTimer = window.setInterval(() => {
         if (!this.isHost) return;
         const nowMs = performance.now();
-        const gap = nowMs - this.lastFrameMs;
-        if (gap >= 140) {
-          this.lastFrameMs = nowMs;
-          const prevPhase = this.phase;
-          this.step(gap, nowMs);
-          if (this.phase !== prevPhase) {
-            this.renderCurrentFrame(Math.min(80, gap));
-          }
-        }
+        if (nowMs - this.lastFrameMs >= 140) advanceFrame(nowMs, true);
       }, 100);
     }
   }
@@ -528,9 +550,8 @@ export class GameDirector {
     }
     if (this.phaseElapsedMs < RULE_SKIP_READY_MS) return;
     this.lastFrameMs = performance.now();
-    this.advancePhase();
     this.emitSfx({ type: 'button', intensity: 0.9 });
-    this.broadcastAuthoritativeState();
+    this.advancePhase();
   }
 
   public returnToLobby(): void {
@@ -567,6 +588,7 @@ export class GameDirector {
     this.actElapsedMs = 0;
     this.actDurationMs = mode === 'medley' ? MEDLEY_ACT_MS : SINGLE_ACT_MS;
     this.highlights = {};
+    this.highlightsVersion++;
     this.resultSubmitted = false;
     this.syncAccumMs = 0;
     this.localBotAccumMs = 0;
@@ -613,6 +635,7 @@ export class GameDirector {
       const slice = Math.min(remaining, duration - this.phaseElapsedMs, this.phase === 'playing' ? 80 : Infinity);
       const before = this.phaseElapsedMs;
       this.phaseElapsedMs += slice;
+      this.syncAccumMs += slice;
       remaining -= slice;
 
       if (this.phase === 'playing') {
@@ -625,7 +648,8 @@ export class GameDirector {
       if (this.phaseElapsedMs >= duration) this.advancePhase();
     }
 
-    this.syncAccumMs += dtMs;
+    // Solo phase changes publish directly. Bot taps and holds must not wake the network.
+    if (!this.hasRemoteHumanPeers) return;
     if (this.dirtyState || (this.phaseDurationMs > 0 && this.syncAccumMs >= SYNC_INTERVAL_MS)) {
       this.broadcastAuthoritativeState();
     }
@@ -654,7 +678,6 @@ export class GameDirector {
 
   private advancePhase(): void {
     this.phaseElapsedMs = 0;
-    this.dirtyState = true;
     switch (this.phase) {
       case 'zoom_in':
       case 'switching':
@@ -681,6 +704,7 @@ export class GameDirector {
       this.emitSfx({ type: 'fanfare', intensity: 1 });
       this.submitResult();
     }
+    this.broadcastAuthoritativeState();
   }
 
   private submitResult(): void {
@@ -750,6 +774,7 @@ export class GameDirector {
         stateCopy: clonePlain(snap.stateCopy),
         seatsCopy: clonePlain(snap.seatsCopy),
       };
+      this.highlightsVersion++;
     }
   }
 
@@ -766,6 +791,7 @@ export class GameDirector {
       stateCopy: clonePlain(this.actStates[actId] as Record<string, unknown>),
       seatsCopy: clonePlain(this.seats),
     };
+    this.highlightsVersion++;
   }
 
   private applySeatScore(
@@ -1094,11 +1120,25 @@ export class GameDirector {
 
   // ---- Multiplayer Bridge Handlers ----
 
+  private get hasRemoteHumanPeers(): boolean {
+    return !!this.remoteHumanPeers?.size;
+  }
+
   private handleParticipantsChange(participants: BridgeParticipant[], myPlayerId: string): void {
     if (this.isPreview) return;
 
     const humans = participants.filter((p) => !p.isBot).slice(0, 4);
     const sdkBots = participants.filter((p) => p.isBot);
+    // Bot state batches also trigger this callback. Track joins independently of seat
+    // assignments so a reconnect with the same player ID gets a fresh baseline too.
+    const peers = new Map<string, number>();
+    let forceFull = this.remoteHumanPeers === null;
+    for (const { playerId, joinedAt } of humans) {
+      if (!playerId || playerId === myPlayerId) continue;
+      peers.set(playerId, joinedAt);
+      if (!this.remoteHumanPeers?.has(playerId) || this.remoteHumanPeers.get(playerId) !== joinedAt) forceFull = true;
+    }
+    this.remoteHumanPeers = peers;
 
     const oldByPlayerId = new Map(this.seats.map((s) => [s.playerId, s]));
     const bySeat = new Map<SeatId, BridgeParticipant>();
@@ -1139,12 +1179,17 @@ export class GameDirector {
       });
     });
 
+    const rosterChanged = nextSeats.some((seat, i) => {
+      const old = this.seats[i];
+      return seat.playerId !== old.playerId || seat.name !== old.name || seat.isBot !== old.isBot ||
+        seat.color !== old.color || seat.symbol !== old.symbol || seat.avatar.hatId !== old.avatar.hatId ||
+        seat.avatar.glassesId !== old.avatar.glassesId;
+    });
     this.seats = nextSeats;
     const myIdx = this.seats.findIndex((s) => s.playerId === myPlayerId);
     this.mySeatId = (myIdx >= 0 ? myIdx : 0) as SeatId;
-    this.dirtyState = true;
-    if (this.isHost) {
-      this.broadcastAuthoritativeState();
+    if (this.isHost && (forceFull || (this.hasRemoteHumanPeers && rosterChanged))) {
+      this.broadcastAuthoritativeState(forceFull);
     }
   }
 
@@ -1157,7 +1202,7 @@ export class GameDirector {
       if (this.phase === 'playing') {
         for (const { seatId } of this.seats) this.setSeatHold(seatId, this.seatHolds[seatId]);
       }
-      this.broadcastAuthoritativeState();
+      this.broadcastAuthoritativeState(true);
     }
   }
 
@@ -1221,11 +1266,14 @@ export class GameDirector {
     this.beginRun(mode ?? this.mode);
   }
 
-  private broadcastAuthoritativeState(): void {
+  private broadcastAuthoritativeState(forceFull = false): void {
     if (!this.isHost || this.isPreview) return;
     this.syncAccumMs = 0;
     this.dirtyState = false;
-    const packet: SyncedShowPacket = {
+    const actStates = this.phase === 'playing' && !forceFull
+      ? { [this.activeAct]: this.actStates[this.activeAct] }
+      : this.actStates;
+    const packet: ShowUpdate = {
       matchId: this.matchId,
       mode: this.mode,
       phase: this.phase,
@@ -1236,17 +1284,25 @@ export class GameDirector {
       actElapsedMs: this.actElapsedMs,
       actDurationMs: this.actDurationMs,
       switchProgress: this.phase === 'switching' ? this.phaseElapsedMs / SWITCH_DURATION_MS : 0,
-      seats: clonePlain(this.seats),
+      seats: this.seats.map(seat => ({
+        ...seat, actScores: [...seat.actScores], stats: { ...seat.stats }, avatar: { ...seat.avatar },
+      })),
       seatHolds: [...this.seatHolds],
-      actStates: clonePlain(this.actStates),
-      highlights: clonePlain(this.highlights),
+      actStates: clonePlain(actStates),
       sfxSeq: this.sfxSeq,
       recentSfx: [...this.recentSfx],
     };
-    this.bridge.broadcastShowState(packet);
+    if (forceFull || this.phase === 'switching' || this.phase === 'result' ||
+        this.highlightsVersion !== this.lastBroadcastHighlightsVersion) {
+      // Each snapshot owns its frozen copies. Only the per-act index changes.
+      packet.highlights = { ...this.highlights };
+      this.lastBroadcastHighlightsVersion = this.highlightsVersion;
+    }
+    // The bridge forwards the show unchanged, but its legacy signature requires every field.
+    this.bridge.broadcastShowState(packet as SyncedShowPacket);
   }
 
-  private applyRemoteState(packet: SyncedShowPacket): void {
+  private applyRemoteState(packet: ShowUpdate): void {
     if (this.isHost || this.isPreview) return;
 
     const newMatch = this.matchId !== packet.matchId;
@@ -1283,12 +1339,14 @@ export class GameDirector {
       }
     }
 
-    if (packet.actStates && packet.actStates[1] && packet.actStates[2] && packet.actStates[3]) {
-      this.actStates = packet.actStates as Record<ActId, any>;
+    for (const id of ACT_IDS) {
+      const state = packet.actStates?.[id];
+      if (state != null) this.actStates[id] = state;
     }
 
-    if (packet.highlights) {
+    if (packet.highlights !== undefined) {
       this.highlights = packet.highlights;
+      this.highlightsVersion++;
     }
     this.sfxSeq = packet.sfxSeq;
     this.recentSfx = packet.recentSfx;

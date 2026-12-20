@@ -361,7 +361,10 @@ function liftDegrees(ratio: number, time: number) {
 }
 
 function visualCache() {
-  return { round: -1, seed: -1, powers: zeros(), gustPhases: zeros(), strands: makeSprings(), revealStep: 0, reveal: false };
+  return {
+    round: -1, seed: -1, powers: zeros(), gustPhases: zeros(), strands: [] as Strand[], revealStep: 0, reveal: false,
+    ribbon: { width: 0, height: 0, canvas: null as HTMLCanvasElement | null },
+  };
 }
 const caches = { main: visualCache(), mini: visualCache(), snapshot: visualCache() };
 const topSafeY = 46;
@@ -371,7 +374,7 @@ const CANDLE_X = [-0.9, -0.45, 0, 0.45, 0.9];
 
 function framePose(ctx: Canvas, w: number, h: number, s: Act2State, dtMs: number,
   elapsedMs: number, quality: Quality, frozen: boolean, me: SeatId) {
-  const mini = quality === 'mini';
+  const mini = quality === 'mini' && !frozen;
   const live = !mini && !frozen;
   const reveal = s.phase === 'reveal';
   const gone = s.wigLaunched;
@@ -404,10 +407,11 @@ function framePose(ctx: Canvas, w: number, h: number, s: Act2State, dtMs: number
     cache.round = s.roundIndex;
     cache.seed = s.seed;
     cache.reveal = reveal;
-    cache.strands = makeSprings();
+    if (!mini) cache.strands = makeSprings();
     cache.revealStep = -48;
   }
-  if (reveal) {
+  // The standby wig bobs as a single sprite. Only 3D poses need the strand solver.
+  if (!mini && reveal) {
     const end = Math.min(step, 120);
     while (cache.revealStep < end) {
       const sec = ++cache.revealStep / 120;
@@ -415,7 +419,7 @@ function framePose(ctx: Canvas, w: number, h: number, s: Act2State, dtMs: number
       const strength = gone ? ratio : ratio * (1 - smoothstep(sec, 0.04, 0.45));
       stepStrands(cache.strands, 1 / 120, t - age + sec, strength, lateral, launch);
     }
-  } else {
+  } else if (!mini) {
     const count = Math.max(1, Math.ceil(dt * 120));
     for (let i = 0; i < count; i++) stepStrands(cache.strands, dt / count, t - dt + (i + 1) * dt / count, force, lateral, false);
   }
@@ -446,7 +450,7 @@ function framePose(ctx: Canvas, w: number, h: number, s: Act2State, dtMs: number
   const slots = SEATS.map(id => blowerSlot(layout, id, p[id] * decay, gustPhases[id], t, cx, cy, u));
   return { w, h, cx, cy, u, t, s, mini, live, frozen, reveal, success, gone, flight, age, panic, lateral, ratio,
     wind, p, force, relax, lift, wigAngle, launchX, launchY, launchZ, tilt, headY, strongest, gasp, worry,
-    strands: cache.strands, slots, layout, locator, tableY, bannerTop, bannerW, ribbonH };
+    strands: cache.strands, slots, layout, locator, tableY, bannerTop, bannerW, ribbonH, ribbon: cache.ribbon };
 }
 type Frame = ReturnType<typeof framePose>;
 
@@ -1019,16 +1023,26 @@ function buildGusts(scene: Scene, kit: Kit) {
   };
 }
 
+const SMALL_STAGE = { rw: 640, rh: 360 };
+const LARGE_STAGE = { rw: 768, rh: 432 };
+function stageResolution() {
+  return Math.min(window.innerWidth, window.innerHeight) < 640 ? SMALL_STAGE : LARGE_STAGE;
+}
+
 function buildStudio() {
-  // Reuse one context across all three frame types. A 2D-only device can
-  // take the Canvas path before Three attempts renderer initialization.
+  // Live and stills share one backing store, even during a monitor transition.
+  const resolution = stageResolution();
   const canvas = document.createElement('canvas');
+  canvas.width = resolution.rw;
+  canvas.height = resolution.rh;
   const options = {
-    antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance',
+    antialias: resolution === LARGE_STAGE && window.devicePixelRatio <= 1.5,
+    alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance',
   } as const;
   const context = canvas.getContext('webgl2', options);
   if (!context || !(context instanceof WebGL2RenderingContext) || context.isContextLost()) return null;
   const renderer = new WebGLRenderer({ canvas, context, ...options });
+  renderer.setPixelRatio(1);
   renderer.setClearColor(0x000000, 0);
   let lost = false;
   canvas.addEventListener('webglcontextlost', event => {
@@ -1050,11 +1064,10 @@ function buildStudio() {
   const poseGusts = buildGusts(scene, kit);
   return (ctx: Canvas, f: Frame) => {
     if (lost || context.isContextLost()) return false;
-    const { w, h, u, cy, mini } = f;
-    // Physical backing pixels, never multiply by the outer CRT's DPR again.
-    const scale = Math.min(window.devicePixelRatio || 1, 1.5, (mini ? 384 : 960) / w, (mini ? 216 : 540) / h);
-    const width = Math.max(1, Math.floor(w * scale)), height = Math.max(1, Math.floor(h * scale));
-    if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false);
+    const { w, h, u, cy } = f;
+    const { rw, rh } = stageResolution();
+    if (canvas.width !== rw || canvas.height !== rh) renderer.setSize(rw, rh, false);
+    // Project for the destination aspect. The blit fits the whole buffer to that same rectangle.
     camera.fov = MathUtils.radToDeg(2 * Math.atan(h / (2 * u * CAMERA_Z)));
     camera.setViewOffset(w, h, 0, h * 0.5 - cy, w, h);
     poseGrandpa(f);
@@ -1062,6 +1075,7 @@ function buildStudio() {
     poseGusts(f);
     renderer.render(scene, camera);
     if (lost || context.isContextLost()) return false;
+    // Consume the non-preserved buffer synchronously, including for Polaroids.
     ctx.drawImage(canvas, 0, 0, w, h);
     return true;
   };
@@ -1069,6 +1083,7 @@ function buildStudio() {
 
 let studio: ReturnType<typeof buildStudio> | undefined;
 function compositeStage(ctx: Canvas, f: Frame, assets: AssetBundle) {
+  if (f.mini) return drawFallback(ctx, f, assets);
   try {
     if (studio === undefined) studio = buildStudio();
     if (studio?.(ctx, f)) return;
@@ -1163,12 +1178,42 @@ function backdrop(c: Canvas, f: Frame, assets: AssetBundle) {
     c.fillStyle = '#d37d38';
     c.fillRect(0, desk, w, h - desk);
   }
+  drawRibbonBanner(c, f);
+  c.restore();
+  ellipse(c, cx, tableY - u * 0.24, u * 2.27, u * 0.225, 'rgba(71,17,31,0.45)');
+}
+
+function drawRibbonBanner(c: Canvas, f: Frame) {
+  const { bannerW, ribbonH, ribbon } = f;
+  const dw = Math.max(1, Math.round(bannerW)), rh = Math.max(1, Math.round(ribbonH));
+  const x = f.cx + bannerW * 0.004, y = f.bannerTop + ribbonH * 0.369;
+  // Cache just the lettered strip at 2x. Standby, live and stills have separate sizes.
+  if (!ribbon.canvas && typeof document !== 'undefined') ribbon.canvas = document.createElement('canvas');
+  const tile = ribbon.canvas;
+  if (!tile) return paintRibbonLetters(c, x, y, bannerW, ribbonH);
+  if (ribbon.width !== dw || ribbon.height !== rh) {
+    const ink = tile.getContext('2d');
+    if (!ink) return paintRibbonLetters(c, x, y, bannerW, ribbonH);
+    tile.width = Math.ceil(dw * 0.32) * 2;
+    tile.height = rh * 2;
+    ink.scale(2, 2);
+    paintRibbonLetters(ink, tile.width / 4, rh / 2, dw, rh);
+    ribbon.width = dw;
+    ribbon.height = rh;
+  }
+  c.drawImage(tile, x - tile.width / 4, y - rh / 2, tile.width / 2, rh);
+}
+
+function paintRibbonLetters(c: Canvas, cx: number, cy: number, dw: number, rh: number) {
   const title = '爷爷80大寿SP!!';
   const size = Math.min(dw * 0.037, rh * 0.448);
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.lineJoin = c.lineCap = 'round';
   c.font = '1000 ' + size + 'px ' + FONT;
   const advances = Array.from(title, ch => c.measureText(ch).width + size * 0.025);
   const width = advances.reduce((a, b) => a + b, 0);
-  c.translate(cx + dw * 0.004, top + 0.369 * rh);
+  c.translate(cx, cy);
   c.scale(Math.min(1, dw * 0.26 / width), 1);
   let pen = -width / 2;
   for (let i = 0; i < title.length; i++) {
@@ -1187,8 +1232,6 @@ function backdrop(c: Canvas, f: Frame, assets: AssetBundle) {
     c.restore();
     pen += advances[i];
   }
-  c.restore();
-  ellipse(c, cx, tableY - u * 0.24, u * 2.27, u * 0.225, 'rgba(71,17,31,0.45)');
 }
 
 function speedLines(c: Canvas, f: Frame) {
@@ -1220,11 +1263,16 @@ function drawFallback(c: Canvas, f: Frame, assets: AssetBundle) {
     c.scale(-side, 1);
     c.rotate(-angle);
     for (let layer = 0; layer < 2; layer++) {
+      c.beginPath();
       for (let i = 0; i <= 12; i++) {
         const a = i / 12;
         const r = radius * (0.74 + a * 1.15 + 0.13 * sin(t * 21 - i)) + (layer ? 0 : u * 0.04);
-        ellipse(c, length * a, 0.08 * u * a * sin(i - t * 9), r * 1.28 + length / 22, r, layer ? '#fffefa' : INK);
+        const x = length * a, y = 0.08 * u * a * sin(i - t * 9), rx = r * 1.28 + length / 22;
+        c.moveTo(x + rx, y);
+        c.ellipse(x, y, rx, r, 0, 0, TAU);
       }
+      c.fillStyle = layer ? '#fffefa' : INK;
+      c.fill();
     }
     c.restore();
   }
@@ -1261,7 +1309,7 @@ function drawFallback(c: Canvas, f: Frame, assets: AssetBundle) {
     else {
       ellipse(c, 0, 0, 1.245, 0.57, '#644137', 0.069);
       for (let i = 0; i < 6; i++) ellipse(c, (i - 2.5) * 0.39, -0.05, 0.27, 0.61,
-        i % 2 ? '#91827c' : '#deccc1', 0.046, f.strands[i].roll + 0.45);
+        i % 2 ? '#91827c' : '#deccc1', 0.046, 0.45 + (f.mini ? 0.05 * sin(t * 6 + i) : f.strands[i].roll));
     }
     c.restore();
   }
